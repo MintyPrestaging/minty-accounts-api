@@ -516,15 +516,14 @@ def test_an_invitation_for_another_address_is_refused_before_a_code_goes_out(inv
     assert resp.status_code == 400 and "different account" in resp.json()["message"] and mail.outbox[1:] == []
 
 
-def test_someone_else_signed_in_is_offered_the_choice_never_signed_out(invited):
-    """Since 2026-12-14 the invitation makes every email link's choice (hub/recipient.py):
-    test_email_recipient.py follows it through."""
+def test_someone_else_signed_in_is_signed_out_before_the_invitation(invited):
     _company, invitation = invited
     client = Client()
     make_user("other@test.com")
     sign_in_by_code(client, "other@test.com")
-    assert set(sign_in_page(client.get(f"/invitation/accept/{invitation.token}"), "/login/switch")) == {"m"}
-    assert client.get("/")["Location"] == "/entity"  # still signed in
+    query = sign_in_page(client.get(f"/invitation/accept/{invitation.token}"))
+    assert query["invite"] == [invitation.token]
+    assert client.get("/")["Location"].startswith(HUB + "/login")  # signed out
 
 
 # ---- a refusal logs its sentence, not Django's "Not Found: <path>" (production, 2026-11-26) ---------

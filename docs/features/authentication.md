@@ -134,9 +134,8 @@ again to continue." An invitee new to Minty is still made an account at the call
 (`/api/onboarding/invite`, `hub/onboarding.py`). The email's link,
 `{ACCOUNTS_API_URL}/invitation/accept/<token>?fn=&ln=` (`hub/front_door.invitation_accept_page`),
 bounces to the sign-in page (`hub_login_url`) with the token, the invited address and the names;
-a used or expired link says so there. Someone else signed in is never signed out unasked: they are
-offered the choice every email link offers (§2.4, 2026-12-14; until then they were signed out with a
-warning). The code or
+a used or expired link says so there, and someone else signed in is signed out first, with a
+warning (§2.4). The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
 approves the person and marks the invitation accepted. **An invitation sent with a
@@ -184,19 +183,14 @@ transfers, A's subscriptions, A's company list.
   - nobody is signed in: the sign-in page with that person's address filled in (`?email=`) and the
     link as `next`;
   - the same person is signed in: on to the page, as before;
-  - someone else is signed in: minty-web's `/login/switch?m=<key>` instead of the page.
+  - someone else is signed in: signed out, then the same sign-in page for the person the email was
+    for, with the warning "This email was for b@… - please sign in as that account." No page asks
+    first: minty-web's `/login/switch` ("This email was for someone else", Sign in as / Stay as,
+    with `GET /auth/switch` and `POST /auth/switch-account`) lived for a few hours on 2026-12-14
+    and was removed at the owner's word the same day; both routes are 404 now.
   - A forged hint, or one naming no account, is logged (WARNING) and ignored.
-- **The choice.** `switch_page` parks `{to, you, next}` for 15 minutes, one use (`hub/parked.py`, a
-  server-side row), so neither address nor an invitation token sits in a URL.
-  - minty-web's page reads the two addresses from `GET /auth/switch?m=` (`hub/public.py`; open CORS,
-    `no-store`; 404 with a sentence once lapsed or used).
-  - It shows "This email was sent to b@…. You're signed in as a@…." with two buttons.
-  - **Sign in as b@…** is a form POST to `/auth/switch-account` (`hub/handoffs.py`). It is POST only
-    and needs a front end's `Origin`, like `/logout`. It signs out, then goes back to the email's
-    link, which now meets nobody signed in: the sign-in page for b@…, then the page.
-  - **Stay as a@…** goes to the entity list.
-- **The invitation link** (§2.3) makes the same choice. Its `next` is the invitation link itself,
-  so after signing out it opens the sign-in page with the invitation, as before.
+- **The invitation link** (§2.3) signs someone else out the same way, then opens the sign-in page
+  with the invitation.
 - **Where each email's button goes:**
   - transfer requested: `/subscription/subscriptions/incoming`;
   - transfer accepted, declined, expired: `/subscription/subscriptions`;

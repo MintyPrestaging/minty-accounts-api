@@ -2,10 +2,6 @@
 ``legal/routes/consent_status.py`` (Phase 5 of the Flask retirement, 2026-11-06).
 
 - ``GET /auth/notices?flash=``: the messages a redirect to the sign-in page carried.
-- ``GET /auth/switch?m=``: the two addresses of an email link opened while someone else is signed
-  in (``hub/recipient.py``): ``{to_email, you_email}``, read without using the choice up; 404
-  ``{message}`` once it has lapsed or been used. Keyed on the parked choice's signed key, which
-  only the browser that opened the link was given.
 - ``GET /legal/current``: which Terms and Privacy versions are live (minty-web shows their text).
 - ``POST /legal/invite-terms-status`` ``{invite}``: does the person an invitation went to still owe
   a Terms acceptance? Keyed on the invitation's secret token, never an email (an email-keyed
@@ -27,7 +23,6 @@ from minty_db.models import Invitation, User
 from core.flask_json import flask_json
 from hub import registry
 from hub.notices import read_notices
-from hub.recipient import peek_switch
 from hub.terms import documents_owed
 
 logger = logging.getLogger("minty-accounts-api")
@@ -58,22 +53,6 @@ def auth_notices(request: HttpRequest) -> HttpResponse:
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
     return _open_cors(request, flask_json({"notices": read_notices(request.GET.get("flash"))}))
-
-
-SWITCH_GONE = "That link has run out. Open the email's button again."
-
-
-def auth_switch(request: HttpRequest) -> HttpResponse:
-    if (early := _preflight(request)) is not None:
-        return early
-    if request.method != "GET":
-        return HttpResponseNotAllowed(["GET"])
-    choice = peek_switch(request.GET.get("m"))
-    if choice is None:
-        return _open_cors(request, flask_json({"message": SWITCH_GONE}, status=404))
-    answer = flask_json({"to_email": str(choice.get("to") or ""), "you_email": str(choice.get("you") or "")})
-    answer["Cache-Control"] = "no-store"  # two people's addresses: never kept by a cache
-    return _open_cors(request, answer)
 
 
 def legal_current(request: HttpRequest) -> HttpResponse:

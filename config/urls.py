@@ -44,7 +44,6 @@ urlpatterns = [
     path("api/handoff/redeem", handoffs.redeem_code, name="redeem_handoff_code"),
     # Phase 5 (2026-11-06): the public routes, Flask's paths.
     path("auth/notices", public.auth_notices, name="auth_notices"),
-    path("auth/switch", public.auth_switch, name="auth_switch"),
     path("legal/current", public.legal_current, name="legal_current"),
     path("legal/invite-terms-status", public.invite_terms_status, name="invite_terms_status"),
     # Phase 5B: the hub's own routes (bearer, hub CORS).
@@ -132,7 +131,6 @@ urlpatterns = [
     path("handoff/petty-cash-web", handoffs.handoff_petty_cash_web, name="handoff_petty_cash_web"),
     path("profile", handoffs.open_profile, name="open_profile"),
     path("logout", handoffs.logout, name="logout"),
-    path("auth/switch-account", handoffs.switch_account, name="switch_account"),
     path("leave-entity", handoffs.leave_entity, name="leave_entity"),
     # Phase 6E: addresses that only send a person on.
     path("entity/<entity:entity_id>/settings/general", redirects.settings_general, name="settings_general"),

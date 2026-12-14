@@ -1,6 +1,7 @@
 """Email buttons check WHO is signed in, not only THAT someone is (``hub/recipient.py``,
-2026-12-14): the ``for=`` hint on a hand-off, the switch choice, and the invitation link making
-the same choice."""
+2026-12-14): the ``for=`` hint on a hand-off; someone else signed in is signed out and sent to the
+sign-in page for the person the email was for (the owner dropped the "This email was for someone
+else" page the same day), as the invitation link always did."""
 
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ import uuid
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from django.conf import settings
 from django.test import Client
 from minty_db.models import User
 
@@ -29,14 +29,6 @@ NEXT = "/subscription/subscriptions/incoming"
 
 def link(user):
     return f"/handoff/minty-web?next=%2Fsubscription%2Fsubscriptions%2Fincoming&for={recipient.sign_recipient(user.id)}"
-
-
-def switch_key(resp):
-    parts = urlsplit(resp["Location"])
-    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == HUB + "/login/switch", resp["Location"]
-    query = parse_qs(parts.query)
-    assert set(query) == {"m"}, query  # no address, no token: only the parked choice's key
-    return query["m"][0]
 
 
 def login_query(resp):
@@ -64,48 +56,23 @@ def test_the_same_person_goes_straight_to_the_page(pair):
     assert query["next"] == [NEXT]
 
 
-def test_someone_else_signed_in_is_offered_the_choice_and_stays_signed_in(pair):
+def test_someone_else_signed_in_is_signed_out_and_sent_to_sign_in_as_them(pair):
     owner, bee = pair
     client = login(Client(), owner)
-    key = switch_key(client.get(link(bee)))
-    answer = Client().get("/auth/switch", {"m": key}, HTTP_ORIGIN=HUB)
-    assert answer.status_code == 200 and answer["Cache-Control"] == "no-store"
-    assert answer["Access-Control-Allow-Origin"] == HUB
-    assert answer.json() == {"to_email": "bee@test.com", "you_email": "owner@test.com"}
-    assert client.get("/")["Location"] == "/entity"  # still signed in as the owner
+    query = login_query(client.get(link(bee)))
+    assert query["email"] == ["bee@test.com"] and query["next"] == [link(bee)]
+    assert client.get("/")["Location"].startswith(HUB + "/login")  # the owner is signed out
+    # bee signs in by code and lands where the email pointed
+    assert ask(client, "bee@test.com", mode="login").status_code == 200
+    verified = verify(client, "bee@test.com", next=query["next"][0])
+    landed = client.get(follow_handoff(client, verified)["Location"])
+    assert landing(landed, HUB)["next"] == [NEXT]
 
 
 def test_nobody_signed_in_opens_the_sign_in_page_for_that_person(pair):
     _owner, bee = pair
     query = login_query(Client().get(link(bee)))
     assert query["email"] == ["bee@test.com"] and query["next"] == [link(bee)]
-
-
-def test_sign_in_as_them_signs_out_and_goes_back_to_the_link_then_on_to_the_page(pair):
-    owner, bee = pair
-    client = login(Client(), owner)
-    key = switch_key(client.get(link(bee)))
-    assert client.get("/auth/switch-account").status_code == 405
-    assert client.post("/auth/switch-account", {"m": key}, HTTP_ORIGIN="https://evil.example").status_code == 403
-    out = client.post("/auth/switch-account", {"m": key}, HTTP_ORIGIN=HUB)
-    assert out["Location"] == link(bee)
-    query = login_query(client.get(out["Location"]))  # signed out: the sign-in page for bee
-    assert query["email"] == ["bee@test.com"]
-    # bee signs in by code and lands where the email pointed
-    assert ask(client, "bee@test.com", mode="login").status_code == 200
-    verified = verify(client, "bee@test.com", next=query["next"][0])
-    landed = client.get(follow_handoff(client, verified)["Location"])
-    assert landing(landed, HUB)["next"] == [NEXT]
-    # the choice is used up
-    assert Client().get("/auth/switch", {"m": key}).status_code == 404
-
-
-def test_a_used_or_forged_choice_signs_nobody_out(pair):
-    owner, _bee = pair
-    client = login(Client(), owner)
-    out = client.post("/auth/switch-account", {"m": "forged"}, HTTP_ORIGIN=HUB)
-    assert out["Location"] == "/" and client.get("/")["Location"] == "/entity"
-    assert Client().get("/auth/switch", {"m": "forged"}).json() == {"message": "That link has run out. Open the email's button again."}
 
 
 def test_a_forged_hint_is_logged_and_the_link_works_as_before(pair, caplog):
@@ -116,21 +83,17 @@ def test_a_forged_hint_is_logged_and_the_link_works_as_before(pair, caplog):
     assert "recipient hint's signature did not verify" in caplog.text
 
 
-def test_an_invitation_for_someone_else_offers_the_choice_instead_of_signing_out(invited):  # noqa: F811
+def test_an_invitation_for_someone_else_signs_them_out_first(invited):  # noqa: F811
     _company, invitation = invited
     other = make_user("other@test.com")
     client = login(Client(), other)
-    key = switch_key(client.get(f"/invitation/accept/{invitation.token}?fn=Ivy&ln=Lee"))
-    assert Client().get("/auth/switch", {"m": key}).json() == {"to_email": "invitee@test.com",
-                                                               "you_email": "other@test.com"}
-    assert client.get("/")["Location"] == "/entity"  # not signed out
-    out = client.post("/auth/switch-account", {"m": key}, HTTP_ORIGIN=HUB)
-    assert out["Location"] == f"/invitation/accept/{invitation.token}?fn=Ivy&ln=Lee"
-    query = login_query(client.get(out["Location"]))
+    query = login_query(client.get(f"/invitation/accept/{invitation.token}?fn=Ivy&ln=Lee"))
     assert query["invite"] == [invitation.token] and query["email"] == ["invitee@test.com"]
+    assert client.get("/")["Location"].startswith(HUB + "/login")  # signed out
 
 
-def test_the_choice_is_minty_webs_page(pair):
-    owner, bee = pair
-    location = login(Client(), owner).get(link(bee))["Location"]
-    assert location.startswith(settings.MINTY_WEB_URL + "/login/switch?m=")
+def test_the_switch_page_and_its_routes_are_gone(pair):
+    owner, _bee = pair
+    client = login(Client(), owner)
+    assert Client().get("/auth/switch", {"m": "x"}).status_code == 404
+    assert client.post("/auth/switch-account", {"m": "x"}, HTTP_ORIGIN=HUB).status_code == 404
