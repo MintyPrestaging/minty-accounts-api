@@ -134,7 +134,9 @@ again to continue." An invitee new to Minty is still made an account at the call
 (`/api/onboarding/invite`, `hub/onboarding.py`). The email's link,
 `{ACCOUNTS_API_URL}/invitation/accept/<token>?fn=&ln=` (`hub/front_door.invitation_accept_page`),
 bounces to the sign-in page (`hub_login_url`) with the token, the invited address and the names;
-a used or expired link says so there, and someone else signed in is signed out first. The code or
+a used or expired link says so there. Someone else signed in is never signed out unasked: they are
+offered the choice every email link offers (§2.4, 2026-12-14; until then they were signed out with a
+warning). The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
 approves the person and marks the invitation accepted. **An invitation sent with a
@@ -164,6 +166,48 @@ the account, both agreements and the membership come only after it. `POST /legal
 (`hub/public.py`; the token in the JSON body, never the URL) tells the sign-up screen whether
 that person still owes any live document, failing safe to "required". The sign-in page clears the
 invite from its address bar and hands it to `/login/confirm` in sessionStorage (minty-web).
+
+### 2.4 Email links name who they are for (2026-12-14)
+Every email button checks WHO is signed in, not only THAT someone is (`hub/recipient.py`). Before
+this, a browser signed in as A that opened an email sent to B landed in A's account - A's incoming
+transfers, A's subscriptions, A's company list.
+
+- **The hint.** minty-subscription-api's buttons (`billing/services/notify.py` `recipient_hint`)
+  carry `for=<signed>`: `{"u": <user id>}` under Django's `signing`, salt `minty-email-recipient`,
+  over the shared `SECRET_KEY`. It names the account the email is about - the payer (trial ending,
+  renewal failed, retry failed, payment recovered), the company's creator (the setup reminder), the
+  transfer's other party (requested: the recipient; accepted, declined, expired: the payer who asked) -
+  not the mailbox, which can be a business or billing address. No expiry and no secret: it only
+  stops an edited id from showing whose address a link was for. A golden test on each side pins the
+  format (`hub/tests/test_email_recipient.py`, `billing/tests/engine/test_email_recipient_links.py`).
+- **The gate** is `front_door.signed_in_or_door`, so every hand-off GET:
+  - nobody is signed in: the sign-in page with that person's address filled in (`?email=`) and the
+    link as `next`;
+  - the same person is signed in: on to the page, as before;
+  - someone else is signed in: minty-web's `/login/switch?m=<key>` instead of the page.
+  - A forged hint, or one naming no account, is logged (WARNING) and ignored.
+- **The choice.** `switch_page` parks `{to, you, next}` for 15 minutes, one use (`hub/parked.py`, a
+  server-side row), so neither address nor an invitation token sits in a URL.
+  - minty-web's page reads the two addresses from `GET /auth/switch?m=` (`hub/public.py`; open CORS,
+    `no-store`; 404 with a sentence once lapsed or used).
+  - It shows "This email was sent to b@…. You're signed in as a@…." with two buttons.
+  - **Sign in as b@…** is a form POST to `/auth/switch-account` (`hub/handoffs.py`). It is POST only
+    and needs a front end's `Origin`, like `/logout`. It signs out, then goes back to the email's
+    link, which now meets nobody signed in: the sign-in page for b@…, then the page.
+  - **Stay as a@…** goes to the entity list.
+- **The invitation link** (§2.3) makes the same choice. Its `next` is the invitation link itself,
+  so after signing out it opens the sign-in page with the invitation, as before.
+- **Where each email's button goes:**
+  - transfer requested: `/subscription/subscriptions/incoming`;
+  - transfer accepted, declined, expired: `/subscription/subscriptions`;
+  - trial ending: the company's Module & Subscription tab;
+  - setup reminder: `/entity/<id>/modules`, the wizard for its creator (until 2026-12-14 it was
+    `/entity/<id>`, the Petty Cash dashboard, which told a company without that module it was not
+    activated);
+  - renewal failed, retry failed, payment recovered: `/subscription/billing?account=<billing
+    account>`, the billing details and payment methods (until 2026-12-14 the bare origin, which
+    opened the company list).
+- The in-app notice's `settings_path` names nobody: it is read by whoever is signed in.
 
 ### Sign-up
 `GET/POST /register` makes nothing - it forwards to the hub's `/signup`
@@ -473,7 +517,8 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
 | module | `module_token`, at every hand-off into minty-web, the payments app and Petty Cash web | 30 min | `user_id`, `entity_id` (empty when unscoped), `xero_org_id`, `role`, `system_role`, `module: "billing"`, `sid` (the sign-in's `login_sid`), `billing_enabled`, `petty_cash_enabled`, `is_view_only` (a system super admin in a company they are not a member of), `iat`, `exp` | minty-payment-request-api `core/auth.BearerAuth`, minty-subscription-api, minty-petty-cash-api (module tokens only), this service's hub door |
 | onboarding | `onboarding_token`, when the wizard is launched (`/entity/create`, a company still onboarding) | 30 min (every app the same, owner 2026-11-19; was 60) | `user_id`, `scope: "onboarding"`, `sid` (Phase 9), `iat`, `exp` | minty-onboarding-api `core/auth.OnboardingBearerAuth`; this service's `/api/onboarding/*` (`hub/onboarding.py`) |
 
-- **Into the apps** (signed in, else the front door with `next`): the browser goes to the app's
+- **Into the apps** (signed in, else the front door with `next`; an email's link adds `for=`, the
+  person it was for - §2.4): the browser goes to the app's
   `/landing?next=&entity_id=&entity_name=&code=`, or the onboarding app's
   `/?code=&first=&last=&entity_name=&entity_id=&fresh=` - a one-time code for the token, never
   the token (gap 4; the swap is below).

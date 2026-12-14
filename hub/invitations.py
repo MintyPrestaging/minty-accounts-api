@@ -11,7 +11,7 @@ onboarding's invite step both use these (subscription-api's "invite an admin" re
   ``RESEND_COOLDOWN_SECONDS`` after the last send. The cooldown is in process memory, per worker,
   as Flask's: best effort, never a security property.
 - The email is Flask's HTML, from ``INVITE_FROM``; the accept link is on ``ACCOUNTS_API_URL``
-  (``/invitation/accept/<token>``, still Flask's page until Phase 6) with ``?fn=&ln=``, on the button
+  (``/invitation/accept/<token>``, ``hub/front_door.invitation_accept_page``) with ``?fn=&ln=``, on the button
   and again as plain text under it (a click tracker rewrites only the button's); the logo is
   ``/static/img/new_logo.png`` fingerprinted by content (the same file Flask serves). A failed send
   returns False and is logged - the caller says so (``email_sent: false``).

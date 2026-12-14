@@ -23,7 +23,8 @@ the session alone.
 - ``/entity/<co>/enter?next=``: back from an app, on the session; without one, the front door,
   then back here.
 - ``POST /logout`` ends the session; ``POST /leave-entity`` leaves the company (presence) and keeps
-  it. **POST only (gap 3, 2026-11-06):** a GET is 405, and a POST must come from one of the front
+  it; ``POST /auth/switch-account`` (``m``) is an email link's "Sign in as <them>" (``hub/recipient.py``,
+  2026-12-14): out, then back to the link, which now meets nobody signed in. **POST only (gap 3, 2026-11-06):** a GET is 405, and a POST must come from one of the front
   ends (``Origin``; SameSite=Lax already keeps other sites' POSTs from carrying the cookie).
 """
 
@@ -57,11 +58,13 @@ from hub.policy import (
     may_set_up,
 )
 from hub.profile import entity_context
+from hub.recipient import redeem_switch
 from hub.session import (
     drain_flashes,
     flash,
     login_sid,
     resume_presence,
+    safe_internal_path,
     safe_next,
     sign_out,
 )
@@ -510,6 +513,24 @@ def logout(request: HttpRequest) -> HttpResponse:
     drain_flashes(request)
     sign_out(request)
     return HttpResponseRedirect("/")
+
+
+SWITCH_LAPSED = "That link has run out. Open the email's button again."
+
+
+def switch_account(request: HttpRequest) -> HttpResponse:
+    """An email link's "Sign in as <them>": sign out whoever is in, then back to the link the
+    email held - which, nobody being signed in, opens the sign-in page with their email filled in
+    and carries on to the page after. A lapsed or used choice signs nobody out."""
+    if (refused := _post_from_front_end(request)) is not None:
+        return refused
+    choice = redeem_switch(request.POST.get("m"))
+    if choice is None:
+        flash(request, SWITCH_LAPSED, "warning")
+        return HttpResponseRedirect("/")
+    drain_flashes(request)
+    sign_out(request)
+    return HttpResponseRedirect(safe_internal_path(choice.get("next")) or "/")
 
 
 def leave_entity(request: HttpRequest) -> HttpResponse:

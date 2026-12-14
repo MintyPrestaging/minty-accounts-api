@@ -12,6 +12,9 @@ Flask-Login's ``login_required`` (Phase 6 of the Flask retirement, 2026-11-06).
   or, when the cookie names a sign-in that has ended (``sign_in_ended``: 60 minutes without
   activity, signed out), ``expired=1`` instead of the message: the sign-in page then says "Your
   session has expired" (2026-11-19).
+  An email's link carries ``for=`` (``hub/recipient.py``, 2026-12-14): nobody signed in - the
+  sign-in page with that person's email filled in; someone else signed in - minty-web's
+  "This email was sent to ..." choice instead of the page; the same person - on, as before.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpR
 from minty_db.models import User
 
 from hub.links import hub_login_url
+from hub.recipient import address_of, recipient_of, switch_page
 from hub.session import flash, refresh_presence, safe_internal_path, sign_in_ended, signed_in_user
 
 LOGIN_MESSAGE = "Please log in to access this page."
@@ -29,9 +33,19 @@ LOGIN_MESSAGE = "Please log in to access this page."
 
 def signed_in_or_door(request: HttpRequest) -> tuple[HttpResponse | None, User | None]:
     user = signed_in_user(request)
+    recipient = recipient_of(request)
     if user is not None:
+        if recipient is not None and recipient.id != user.id:
+            return switch_page(request, address_of(recipient), user, request.get_full_path()), None
         refresh_presence(request, user)
         return None, user
+    if recipient is not None:
+        # An email's link with nobody signed in: the sign-in page for the person it was sent to.
+        expired = sign_in_ended(request)
+        if not expired:
+            flash(request, LOGIN_MESSAGE, "info")
+        return HttpResponseRedirect(hub_login_url(request, next_path=request.get_full_path(),
+                                                  email=address_of(recipient), expired=expired)), None
     query = {"next": request.get_full_path()}
     if sign_in_ended(request):
         # An app renewing its token after the hub sign-in ended (60 idle minutes, or signed out):
@@ -68,12 +82,12 @@ def index(request: HttpRequest) -> HttpResponse:
 def invitation_accept_page(request: HttpRequest, token: str) -> HttpResponse:
     """``GET /invitation/accept/<token>``: the invitation email's link, bounced to the hub's sign-in
     page for that address (the code sign-in then accepts it). A used or expired link says so on
-    the sign-in page; someone else signed in is signed out first, never accepted as the invitee."""
+    the sign-in page; someone else signed in is never accepted as the invitee: they are offered
+    the choice every email link offers (``hub/recipient.py``) - sign in as the invited address, or
+    stay - and never signed out unasked (2026-12-14)."""
     from datetime import UTC, datetime
 
     from minty_db.models import Invitation
-
-    from hub.session import sign_out
 
     if request.method not in ("GET", "HEAD"):
         return HttpResponseNotAllowed(["GET"])
@@ -90,8 +104,7 @@ def invitation_accept_page(request: HttpRequest, token: str) -> HttpResponse:
         invited = invitation.email.strip().lower()
         owned = {(v or "").strip().lower() for v in (user.email, user.xero_email, user.username)} - {""}
         if invited not in owned:
-            sign_out(request)
-            flash(request, f"This invite went to {invitation.email} — mind signing in as that account?", "warning")
+            return switch_page(request, invitation.email, user, request.get_full_path())
     return HttpResponseRedirect(hub_login_url(
         request, invite=token, email=invitation.email, first_name=(request.GET.get("fn") or "").strip(),
         last_name=(request.GET.get("ln") or "").strip()))
