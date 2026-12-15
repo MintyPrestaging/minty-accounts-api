@@ -210,7 +210,7 @@ def _code_email_html(code: str) -> str:
         <h1 class="d-title" style="color:#16202e;font-size:20px;margin:0 0 8px;">Your sign-in code</h1>
         <p class="d-text" style="color:#6b7380;font-size:14px;margin:0 0 24px;">Enter this code to continue to Minty.</p>
         <div class="d-link" style="font-size:34px;font-weight:700;letter-spacing:8px;color:#2e9b9b;">{code}</div>
-        <p class="d-mute" style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS // 60} minutes. If you didn't request it, you can ignore this email.</p>
+        <p class="d-mute" style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS // 60} minutes.</p>
       </td></tr>
     </table>
   </td></tr></table>

@@ -258,7 +258,8 @@ def test_a_code_lives_three_minutes_and_says_so(db):
     ask(client, "owner@test.com")
     otp = EmailOtp.objects.get(email="owner@test.com")
     assert otp.expires_at - otp.created_at == pytest.approx(timedelta(minutes=3), abs=timedelta(seconds=2))
-    assert "This code expires in 3 minutes." in mail.outbox[-1].body
+    assert "This code expires in 3 minutes.</p>" in mail.outbox[-1].body
+    assert "didn't request it" not in mail.outbox[-1].body
     EmailOtp.objects.update(expires_at=datetime.now(UTC) + timedelta(seconds=1))  # its last second
     assert verify(client, "owner@test.com").status_code == 200
 
