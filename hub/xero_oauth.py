@@ -10,13 +10,20 @@ of the Flask retirement, 2026-11-06). Xero's side is ``xero/services/connect.py`
 - ``GET /callback``: Xero's answer to all three, told apart by the OAuth ``state``.
 
 **The state** is Flask's (``auth``, ``auth:invite:<token>``, ``entity_connect[_onboarding]
-[:<entity id>:<quoted name>[:<initiator id>]]``, ``entity_reconnect[:<initiator id>]``) plus, as
+:<entity id>:<quoted name>:<initiator id>``, ``entity_reconnect:<initiator id>``) plus, as
 its LAST part, a nonce (gap 2, 2026-11-06): each start route stores a fresh one in the session and
 ``/callback`` pops it (single use) and refuses a state whose nonce is missing or different before
 anything else - no code exchange - so nobody can complete a sign-in or connect someone else
 started (a forged ``/callback`` link signing a victim in as the attacker, or attaching the
 attacker's organisation to the victim's company). One flow at a time per browser: a second start
 replaces the first's nonce.
+
+**The browser stays the clicker's** (2026-12-16): a connect or reconnect goes on only when the
+state names who clicked, the Xero login is one of their addresses and the account it signs in is
+theirs, and no one else is signed in in this browser meanwhile (``_connector_refusal``; failing any
+of it, nothing is written and the grant is handed back). Before, a connect naming no company carried
+no clicker, skipped the login check and signed the browser in as the Xero login's owner - so a
+person connecting with someone else's Xero details went on as that someone.
 
 Everything else - the checks, their order, the sentences flashed and where each answer goes - is
 Flask's. The flashes travel with the redirect (``/``, ``/entity`` and the settings tab carry them to
@@ -50,7 +57,7 @@ from hub.invitations import accept_invitation, landing_after_accept, transfer_la
 from hub.links import handoff_origin, hub_login_url
 from hub.notices import sign_conflict
 from hub.policy import Permission, has_entity_access, has_permission
-from hub.session import drain_flashes, flash, safe_internal_path, safe_next, sign_in
+from hub.session import USER_KEY, drain_flashes, flash, safe_internal_path, safe_next, sign_in
 from xero.services import connect, matching
 from xero.services.connect import MirrorFailed, normalize_email
 from xero.services.tokens import resolve_entity_access_token
@@ -229,10 +236,9 @@ def xero_connect(request: HttpRequest) -> HttpResponse:
     if entity_id and not _may_connect(user, entity_id):
         return _forbidden(request, "You do not have permission to connect this entity to Xero.")
     state = "entity_connect_onboarding" if from_onboarding else "entity_connect"
-    if entity_id or entity_name:
-        # The name is quoted: it may hold ":" or spaces. The trailing id is who clicked Connect;
-        # the callback requires the Xero login to be one of their addresses.
-        state = f"{state}:{entity_id}:{quote(entity_name, safe='')}:{user.id}"
+    # The name is quoted: it may hold ":" or spaces. The trailing id is who clicked Connect, always
+    # (2026-12-16; before, only with a company named): the callback requires the Xero login to be theirs.
+    state = f"{state}:{entity_id}:{quote(entity_name, safe='')}:{user.id}"
     return _authorize(CONNECT_SCOPE, _with_nonce(request, state))
 
 
@@ -266,21 +272,34 @@ def xero_reconnect(request: HttpRequest) -> HttpResponse:
 # ---- the callback's helpers ---------------------------------------------------------------------
 
 
-def _connect_initiator_mismatch(state_initiator_id: str, xero_email) -> str | None:
-    """The address(es) expected when the Xero login is not one of the clicker's own (``email``,
-    ``xero_email``, ``username``), else None. No initiator in the state, or none of their addresses
-    known: not checked (fail open, as in Flask)."""
-    if not state_initiator_id:
-        return None
+def _connector_refusal(request: HttpRequest, state_initiator_id: str, xero_email) -> str | None:
+    """Why a connect or reconnect may not go on, or None. It FAILS CLOSED (2026-12-16; Flask's
+    check failed open): the state must name who clicked, no one else may be signed in in this
+    browser meanwhile, the Xero login must be one of the clicker's addresses (``email``,
+    ``xero_email``, ``username``) and the account it signs in must be the clicker's own - so the
+    browser is never handed to the Xero login's owner. Answers the address(es) to name ("a or b",
+    for the wrong-login sentence), or "" when there is no one to name."""
     initiator_id = _uuid_text(state_initiator_id)
     initiator = User.objects.filter(id=initiator_id).first() if initiator_id else None
-    owned = set() if initiator is None else {
-        e for e in (normalize_email(initiator.email), normalize_email(initiator.xero_email),
-                    normalize_email(initiator.username)) if e}
-    if not owned or normalize_email(xero_email) in owned:
-        return None
-    display = sorted(e for e in owned if "@" in e)
-    return " or ".join(display) if display else "your own Xero account"
+    if initiator is None:
+        logger.error("Xero connect: the state names no one who clicked; refused")
+        return ""
+    signed_in_as = request.session.get(USER_KEY)
+    if signed_in_as and signed_in_as != str(initiator.id):
+        logger.warning("Xero connect: started by %s, but %s is signed in in this browser now; refused",
+                       initiator.id, signed_in_as)
+        return ""
+    owned = {e for e in (normalize_email(initiator.email), normalize_email(initiator.xero_email),
+                         normalize_email(initiator.username)) if e}
+    display = " or ".join(sorted(e for e in owned if "@" in e)) or "your own Xero account"
+    if normalize_email(xero_email) not in owned:
+        return display
+    holder = resolve_user_by_email(xero_email)
+    if holder is not None and holder.id != initiator.id:
+        logger.warning("Xero connect: the login %s is %s's address but signs in %s; refused",
+                       xero_email, initiator.id, holder.id)
+        return display
+    return None
 
 
 def _may_connect(user: User | None, entity_id) -> bool:
@@ -566,9 +585,11 @@ def _connect(request: HttpRequest, code, error, from_onboarding: bool, entity_id
         return failed()
     xero_email = grant.email
     # The Xero login must be the clicker's: checked before anything is written or anyone signed in.
-    if expected_email := _connect_initiator_mismatch(state_initiator_id, xero_email):
-        logger.warning("Xero connect blocked: expected %s, logged in as %s", expected_email, xero_email)
+    if (expected_email := _connector_refusal(request, state_initiator_id, xero_email)) is not None:
         connect.revoke_whole_auth_event(grant.access_token)
+        if not expected_email:
+            return failed()
+        logger.warning("Xero connect blocked: expected %s, logged in as %s", expected_email, xero_email)
         flash(request, f"You must connect with the Xero account for {expected_email}. You logged in as "
                        f"{xero_email}.", "danger")
         if from_onboarding:
@@ -711,9 +732,12 @@ def _reconnect(request: HttpRequest, code, error, entity_id: str, state_initiato
         flash(request, RECONNECT_FAILED, "danger")
         return _settings_tab(entity_id)
     xero_email = grant.email
-    if expected_email := _connect_initiator_mismatch(state_initiator_id, xero_email):
-        logger.warning("Xero reconnect blocked: expected %s, logged in as %s", expected_email, xero_email)
+    if (expected_email := _connector_refusal(request, state_initiator_id, xero_email)) is not None:
         connect.revoke_whole_auth_event(grant.access_token)
+        if not expected_email:
+            flash(request, RECONNECT_FAILED, "danger")
+            return _settings_tab(entity_id)
+        logger.warning("Xero reconnect blocked: expected %s, logged in as %s", expected_email, xero_email)
         flash(request, f"You must reconnect with the Xero account for {expected_email}. You logged in as "
                        f"{xero_email}.", "danger")
         return _settings_tab(entity_id)

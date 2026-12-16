@@ -625,8 +625,8 @@ Xero. The company remembers who connected it (`entities.connected_by_user_id`), 
 token every Xero call for the company uses.
 
 - **Connecting** (`hub/xero_oauth.py`, `xero/services/connect.py`): the state carries the company,
-  its name and who clicked, plus the nonce; the callback checks the Xero login belongs to that
-  person, keeps one Xero organisation to one company, needs the organisation's financial year
+  its name and who clicked (always, 2026-12-16), plus the nonce; the callback checks the Xero
+  login belongs to that person and never signs the browser in as anyone else (it fails closed), keeps one Xero organisation to one company, needs the organisation's financial year
   end and base currency, refuses an organisation whose base currency isn't the company's (saying
   what to change, 2026-11-24), mirrors its chart and contacts, and hands a refused grant back at
   Xero. A connect needs

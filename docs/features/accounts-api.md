@@ -397,6 +397,16 @@ not issue before exchanging the code. Two more changes from Flask:
   initiator from the right of the state (Flask split from the left and skipped the check).
 - A Xero login no Minty account holds is told so, and its grant is handed back at Xero (Flask said
   nothing and left it live). The onboarding wizard sees `xero=cancelled`, as for other failures.
+  Since 2026-12-16 a connect always knows who clicked, so such a login is the wrong-login
+  refusal (`xero=mismatch` in the wizard) first.
+- **The browser stays the clicker's (2026-12-16).** A connect naming no company carried no
+  initiator, skipped the wrong-login check and signed the browser in as the Xero login's owner: a
+  person connecting with someone else's Xero details went on as that someone, and everything they
+  did after (a publish) was recorded as them. Now `/xero_connect` always puts who clicked in the
+  state, and the callback (`_connector_refusal`, connect and reconnect) fails closed: a state
+  naming nobody, someone else signed in in this browser meanwhile, a Xero login that is not one of
+  the clicker's addresses, or one that signs in another account - nothing written, the grant
+  handed back. A sign-in that ended mid-connect comes back as the clicker, never the login's owner.
 - `/callback` is open past the Terms gate. Its start routes stay gated, so only a flow begun while
   agreed lands, and a Terms change mid-connect no longer throws away what Xero granted.
 - **The company's currency must be the organisation's base currency** (the user, 2026-11-24).

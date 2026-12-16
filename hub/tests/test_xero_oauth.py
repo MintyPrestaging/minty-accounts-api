@@ -266,7 +266,8 @@ def test_reconnect_requests_same_scopes_as_connect(shop):
 def test_connect_states_carry_the_company_its_name_and_who_clicked(shop):
     owner, entity = shop["owner"], shop["entity"]
     client = signed_in(owner)
-    assert state_of(client.get("/xero_connect")).rsplit(":", 1)[0] == "entity_connect"
+    # who clicked rides along even with no company named (2026-12-16): the callback always checks the login
+    assert state_of(client.get("/xero_connect")).rsplit(":", 1)[0] == f"entity_connect:::{owner.id}"
     state = state_of(client.get("/xero_connect", {"from": "onboarding", "entity_id": str(entity.id),
                                                   "entity_name": "Olive & Vine"}))
     # The name is quoted inside the state; Xero hands the state back decoded once.
@@ -864,17 +865,104 @@ def test_a_company_name_with_a_colon_keeps_its_name_and_the_login_check(shop, xe
 
 
 @pytest.mark.parametrize("onboarding", [False, True])
-def test_a_xero_login_no_account_holds_is_told_and_its_grant_handed_back(shop, xero, onboarding):
-    """Flask said nothing and left the grant live at Xero (fixed 2026-11-06)."""
+def test_a_xero_login_no_account_holds_is_refused_and_its_grant_handed_back(shop, xero, onboarding):
+    """Flask said nothing and left the grant live at Xero (fixed 2026-11-06). Since 2026-12-16 the
+    clicker always rides in the state, so a login nobody holds is never theirs: the wrong-login
+    refusal, before anything else."""
     xero.email = "nobody@test.com"
     client = signed_in(shop["owner"])
     resp = callback(client, connect_flow(client, **({"from": "onboarding"} if onboarding else {})))
     if onboarding:  # the wizard reads its own answer; flashes never cross to it (Flask's rule)
-        assert onboarding_answer(resp)["xero"] == "cancelled"
+        assert onboarding_answer(resp)["xero"] == "mismatch"
     else:
-        assert "nobody@test.com isn't linked to a Minty account" in said(client)
+        assert "You must connect with the Xero account for owner@test.com. You logged in as nobody@test.com." in said(
+            client)
     assert xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]
     assert not Entity.objects.filter(xero_org_id="t-1").exists()
+
+
+# ---- the browser stays the clicker's (2026-12-16) --------------------------------------------------
+# A connect signed the browser in as whoever owned the Xero login, so a person connecting with
+# someone else's Xero details went on as that someone - every later action (a publish) theirs.
+
+
+def _rival_onboarding(shop):
+    """The rival's own company, still onboarding - what an onboarding connect naming nothing finds."""
+    company = Entity.objects.create(id=uuid.uuid4(), name="Rival Two", status="onboarding",
+                                    currency_id=shop["hkd"].id)
+    UserEntity.objects.create(user_id=shop["rival"].id, entity_id=company.id, role="admin", approved=True)
+    return company
+
+
+@pytest.mark.parametrize("onboarding", [False, True])
+def test_a_connect_naming_no_company_still_refuses_someone_elses_xero_login(shop, xero, onboarding):
+    rivals = _rival_onboarding(shop)
+    xero.email = "rival@test.com"
+    client = signed_in(shop["owner"])
+    resp = callback(client, connect_flow(client, **({"from": "onboarding"} if onboarding else {})))
+    if onboarding:
+        assert onboarding_answer(resp) == {"xero": "mismatch", "step": "3", "expected": "owner@test.com"}
+    else:
+        assert "You must connect with the Xero account for owner@test.com. You logged in as rival@test.com." in said(
+            client)
+    assert client.session["user_id"] == str(shop["owner"].id)  # never the rival's browser now
+    assert fresh(rivals).xero_org_id is None and xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]
+
+
+def _without_initiator(client, state: str) -> str:
+    """The same nonce, on a state that names nobody (as an old start, or a crafted one, would)."""
+    base, nonce = state.split(":", 1)[0], state.rsplit(":", 1)[1]
+    return f"{base}:{nonce}"
+
+
+def test_a_connect_whose_state_names_nobody_is_refused(shop, xero):
+    client = signed_in(shop["owner"])
+    resp = callback(client, _without_initiator(client, connect_flow(client, shop["entity"])))
+    assert resp["Location"] == "/entity" and xero_oauth.CONNECT_FAILED in said(client)
+    assert fresh(shop["entity"]).xero_org_id is None and xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]
+    assert client.session["user_id"] == str(shop["owner"].id)
+
+
+def test_a_reconnect_whose_state_names_nobody_is_refused(shop, xero):
+    client = signed_in(shop["owner"])
+    resp = callback(client, _without_initiator(client, reconnect_flow(client, shop["entity"])))
+    assert resp["Location"] == settings_tab(shop["entity"]) and xero_oauth.RECONNECT_FAILED in said(client)
+    assert fresh(shop["entity"]).xero_org_id is None and xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_a_callback_in_a_browser_now_signed_in_as_someone_else_switches_nobody(shop, xero, reconnect):
+    client = signed_in(shop["owner"])
+    state = reconnect_flow(client, shop["entity"]) if reconnect else connect_flow(client, shop["entity"])
+    session = client.session
+    session["user_id"] = str(shop["rival"].id)  # another person signed in in this browser meanwhile
+    session.save()
+    callback(client, state)
+    assert client.session["user_id"] == str(shop["rival"].id)
+    assert fresh(shop["entity"]).xero_org_id is None and xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_a_sign_in_that_ended_mid_connect_comes_back_as_the_clicker(shop, xero, reconnect):
+    client = signed_in(shop["owner"])
+    state = reconnect_flow(client, shop["entity"]) if reconnect else connect_flow(client, shop["entity"])
+    session = client.session
+    del session["user_id"]
+    session.save()
+    callback(client, state)
+    assert client.session["user_id"] == str(shop["owner"].id) and fresh(shop["entity"]).xero_org_id == "t-1"
+
+
+def test_a_xero_login_that_is_the_clickers_address_but_another_persons_account_is_refused(shop, xero):
+    """An address in the clicker's v2 ``username`` is someone else's sign-in ``email``, which wins the
+    lookup (``resolve_user_by_email``): that someone would be signed in."""
+    User.objects.filter(id=shop["rival"].id).update(email="shared@test.com")
+    User.objects.filter(id=shop["owner"].id).update(username="shared@test.com")
+    xero.email = "shared@test.com"
+    client = signed_in(shop["owner"])
+    callback(client, connect_flow(client, shop["entity"]))
+    assert "You must connect with the Xero account for" in said(client)
+    assert client.session["user_id"] == str(shop["owner"].id) and fresh(shop["entity"]).xero_org_id is None
 
 
 def test_a_terms_change_mid_connect_does_not_lose_the_connect(shop, xero):
