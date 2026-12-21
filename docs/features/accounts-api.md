@@ -171,6 +171,13 @@ the copy (`mirror_on_connect`). Onboarding's own Disconnect still clears the org
 `xero_connected` and minty-payment-request-api's token lookup refuse a `disconnected` company;
 minty-web hides Disconnect once it is disconnected.
 
+**A company still onboarding stays onboarding (2026-12-21).** The Entity & Integration page's Xero
+check (`hub/company.py::_sync_connection`) and the Settings reconnect (`xero_oauth.py`'s `_record`)
+never move an `onboarding` company to `connected`/`disconnected`: only onboarding's finalize takes a
+company live, and minty-db v0.37 refuses a live company without a business type. Tests:
+`test_company.py::test_a_company_still_onboarding_is_not_taken_live_by_the_xero_check`,
+`test_xero_oauth.py::test_a_reconnect_leaves_a_company_still_onboarding_onboarding`.
+
 **Safety:**
 - A failed or empty fetch changes nothing.
 - Each half is one transaction under the company's sync lock (`sync.lock`, Flask's key),

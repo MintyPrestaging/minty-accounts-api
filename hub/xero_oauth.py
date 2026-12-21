@@ -812,8 +812,10 @@ def _reconnect(request: HttpRequest, code, error, entity_id: str, state_initiato
                     return _settings_tab(entity_id)
                 old_org = entity.xero_org_id
                 try:
+                    # still onboarding: only finalize takes it live (with its business type, 2026-12-21)
                     begins_matching = _record(entity, user, grant, tenant_id, curr_conn[0].get("tenantName"),
-                                              facts.year_end, status="connected")
+                                              facts.year_end,
+                                              status=None if entity.status == "onboarding" else "connected")
                 except MirrorFailed:
                     connect.revoke_new_grant(grant.access_token, curr_conn, tenant_id)
                     flash(request, RECONNECT_FAILED, "danger")

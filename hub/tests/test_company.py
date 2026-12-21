@@ -557,6 +557,36 @@ def test_a_connected_company_is_checked_against_xero_and_its_organisation_named(
     assert Entity.objects.get(id=org.id).xero_tenant_name == "Demo Company (HK)"
 
 
+def test_a_company_still_onboarding_is_not_taken_live_by_the_xero_check(shop, monkeypatch):
+    """Only onboarding's finalize takes a company live (2026-12-21: it must have its business type
+    then - minty-db v0.37's ck_entities_business_type_live). Xero's answer leaves it onboarding."""
+    org = shop["entity"]
+    tenant = uuid.uuid4()
+    Entity.objects.filter(id=org.id).update(xero_org_id=tenant, status="onboarding")
+    monkeypatch.setattr(company, "resolve_entity_access_token", lambda entity_id: ("access", None))
+
+    class Answer:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def get(url, headers, timeout):
+        if url == company.CONNECTIONS_URL:
+            return Answer([{"tenantId": str(tenant)}])
+        return Answer({"Organisations": [{"Name": "Demo Company (HK)"}]})
+
+    monkeypatch.setattr(company.requests, "get", get)
+    integration(shop["admin"], org)
+    assert Entity.objects.get(id=org.id).status == "onboarding"
+    monkeypatch.setattr(company.requests, "get", lambda url, headers, timeout: Answer([]))
+    integration(shop["admin"], org)
+    assert Entity.objects.get(id=org.id).status == "onboarding", "nor marked disconnected"
+
+
 def test_an_organisation_with_no_token_needs_a_reconnect(shop, monkeypatch):
     Entity.objects.filter(id=shop["entity"].id).update(xero_org_id=uuid.uuid4(), status="connected")
     monkeypatch.setattr(company, "resolve_entity_access_token", lambda entity_id: None)

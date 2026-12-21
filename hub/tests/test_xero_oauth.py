@@ -1128,6 +1128,18 @@ def test_a_reconnect_reconnects_and_drains_an_earlier_refusal(shop, xero):
     assert UserToken.objects.get(user_id=owner.id).access_token == xero.grant_token
 
 
+def test_a_reconnect_leaves_a_company_still_onboarding_onboarding(shop, xero):
+    """Only onboarding's finalize takes a company live (2026-12-21: with its business type - minty-db
+    v0.37's ck_entities_business_type_live). A reconnect records the organisation only."""
+    entity = shop["entity"]
+    Entity.objects.filter(id=entity.id).update(status="onboarding")
+    xero.tokens[str(entity.id)] = "GRANT"
+    client = signed_in(shop["owner"])
+    callback(client, reconnect_flow(client, entity))
+    org = fresh(entity)
+    assert (org.xero_org_id, org.status) == ("t-1", "onboarding")
+
+
 def test_the_status_sync_after_a_reconnect_reads_xeros_connections(shop, xero):
     entity = shop["entity"]
     xero.tokens[str(entity.id)] = ("someone-elses", "t-1")  # this token no longer sees t-1

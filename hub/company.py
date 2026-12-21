@@ -377,6 +377,10 @@ def _sync_connection(org: Entity, access_token: str) -> None:
         listed = any(c.get("tenantId") == str(org.xero_org_id) for c in response.json() or [])
     except (ValueError, AttributeError):
         return
+    if org.status == "onboarding":
+        # Only onboarding's finalize takes a company live (it needs its business type then - minty-db
+        # v0.37's ck_entities_business_type_live, 2026-12-21).
+        return
     if listed and org.status != "connected" and not matching.pending(org):
         # Matching (Settings Phase 2): the company stays disconnected until Finish (suppliers no longer
         # hold it - the user, 2026-12-11; one the old rules left disconnected is connected here).
