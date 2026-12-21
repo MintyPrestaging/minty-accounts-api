@@ -458,7 +458,9 @@ def test_an_account_xero_replaced_under_the_same_code_takes_over_its_settings(co
     xero.accounts = [acct("old-bank", "1011", "Bank 1", "BANK"), acct("bank-2", "1012", "Bank 2", "BANK")]
     _run(company)
     old = _accounts(company)["old-bank"]
-    _petty_settings(company, old)
+    settings = _petty_settings(company, old)
+    # the bank cash is added from (2026-12-21) moves with its account too
+    type(settings).objects.filter(entity_id=company.id).update(cash_addition_bank_account_id=old.id)
     xero.accounts = [acct("new-bank", "1011", "Bank 1", "BANK"), acct("bank-2", "1012", "Bank 2", "BANK")]
 
     _run(company)
@@ -470,6 +472,7 @@ def test_an_account_xero_replaced_under_the_same_code_takes_over_its_settings(co
 
     saved = EntityPettycashSettings.objects.get(entity_id=company.id)
     assert (saved.pettycash_account_id, saved.discrepancy_bank_account_id) == (new.id, new.id)
+    assert saved.cash_addition_bank_account_id == new.id
 
 
 def test_a_setting_left_on_an_earlier_replaced_account_is_moved_by_the_next_sync(company, xero):

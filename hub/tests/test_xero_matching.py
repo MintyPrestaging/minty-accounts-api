@@ -541,6 +541,21 @@ def test_petty_cash_and_the_bank_cant_become_one_xero_account(minty):
     assert not AccountMatchDraft.objects.filter(account_id=minty["bank"].id).exists()
 
 
+def test_petty_cash_and_the_cash_addition_bank_cant_become_one_xero_account(minty):
+    """2026-12-21 (the user): cash is added from its own bank, which may be the deposit bank but never
+    the float - with a third bank account, the pair check still holds (it was two accounts only)."""
+    entity = minty["entity"]
+    savings = own(entity, "1003", "Savings Account", "BANK", "bank")
+    EntityPettycashSettings.objects.filter(entity_id=entity.id).update(cash_addition_bank_account_id=savings.id)
+    assert _pick(minty, "petty", "x-pc").status_code == 200
+    resp = call("patch", BASE, minty["admin"], entity.id,
+                {"account_id": str(savings.id), "xero_account_id": str(_copy("x-pc").id)})
+    assert (resp.status_code, resp.json()["error"]) == (400, matching.SAME_ADDITION_BANK)
+    # and the deposit bank's rule still holds beside it
+    resp = _pick(minty, "bank", "x-pc")
+    assert (resp.status_code, resp.json()["error"]) == (400, matching.SAME_BANK)
+
+
 def test_a_sync_while_matching_only_refreshes_the_copies(minty, xero):
     """Petty Cash Settings asks for a sync: it must not import Xero's chart as accounts beside the
     company's own (they would hold the Xero ids Finish links)."""

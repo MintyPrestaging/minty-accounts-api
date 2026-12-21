@@ -527,7 +527,7 @@ pointing at nothing.
 
   The other routes:
   - `PATCH` `{account_id, xero_account_id | null}`: one pick, saved at once. A bank only to a bank, else
-    the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`).
+    the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`), nor petty cash and the bank cash is added from (`SAME_ADDITION_BANK`, 2026-12-21; `cash_addition_bank_account_id` may be the deposit bank, and the check holds with it as a third account).
     Several accounts may pick one Xero account (the owner, 2026-12-09); a Xero BANK account another
     account picked is refused (409 `matching.BANK_TAKEN`).
   - **One Xero account, one row, never split (the owner, 2026-12-10).** Accounts sharing a stored Xero
