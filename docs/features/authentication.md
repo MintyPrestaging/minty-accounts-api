@@ -504,6 +504,32 @@ minty-db; change them together.
   it (Flask asked only `ENTITY_CREATE`); choosing onboarding modules needs an **approved** member.
 - Flask's superuser routes (`/minty/api/users/*`) were not moved: nothing called them.
 
+### 5.1 Minty's team is invisible to customers (owner, 2026-12-21; every Minty app)
+
+A person whose `email`, `username` or `xero_email` is on `@oliveandvinehk.com` or
+`@dailyminty.com` (that exact domain, case ignored - `mail.dailyminty.com` does not count) is one
+of Minty's team. A **customer** (a viewer on neither domain) never sees them: they are left out of
+every member list and picker, a pending invitation to a team address is left out of every
+invitation list, acting on one by id (change a role, remove, cancel or resend their invitation,
+hand them the subscription) gets exactly the answer someone who does not exist gets (404 here;
+subscription-api's handover refuses a non-member with 422, so a team member gets that 422),
+a customer cannot invite a team address at all (400 "This address can't be invited. Contact
+Minty Support if you need help." - the same answer whether or not they are already in, so it
+reveals nothing; subscription-api's "Invite someone new" too), a team admin is not the customer's
+"other admin" (the last customer admin can't be removed or demoted while only the team's admins
+would remain), and wherever a
+record names one of them (last accessed by, submitted/published by, audit rows, the subscriber, the
+inviter in an invitation email to a customer address) the customer gets **"Minty Support"** and no
+email. Team viewers see everything as before. Nothing stored changes - only what is sent to a
+customer. The viewer is always the server's own user row for the request, never client input.
+One implementation for every backend (accounts, subscription, petty cash, payment request,
+onboarding): `minty_shared.staff` (`is_staff`, `hides`, `shown_person`, `SUPPORT_LABEL`) and, for
+lists filtered in SQL, `minty_shared.django.staff.staff_q` (minty-shared-py v0.37). Here:
+`GET /api/me/company/users`, `PATCH/DELETE /api/me/company/users/<id>`, the Users tab's and
+onboarding's invitation list, cancel and resend, `GET /api/me/entities`' `last_accessed_by` and
+`setup_contact`, the invitation email, inviting (both invite routes, `invitations.team_address_refusal`)
+and the last-admin check (`_not_last_admin`) (`hub/tests/test_staff_hidden.py`).
+
 ## 6. Hand-off tokens — how the other apps know who you are
 
 This service mints two kinds of HS256 JWT over the **shared `SECRET_KEY`** (the same value on this
@@ -693,7 +719,7 @@ idle limit, the sid-bound key, the session touch, the hub door ending with the s
 nonce, sign-in and invitations with Xero, connect and reconnect), `hub/tests/test_redirects.py`
 (the settings tabs, report history, share links, the old addresses),
 `hub/tests/test_public_and_transport.py` (the public routes and the hub's door),
-`hub/tests/test_me_routes.py`, `hub/tests/test_company.py`,
+`hub/tests/test_me_routes.py`, `hub/tests/test_company.py`, `hub/tests/test_staff_hidden.py` (the team hidden from customers, 5.1),
 `hub/tests/test_xero_disconnect_and_onboarding.py` and `xero/tests/test_internal_token.py` (the
 token service and its assertion). There is no route-walking check that every state-changing
 route asks a permission (Flask's `tests/test_user_permission_matrix_coverage.py`). The sign-in

@@ -499,7 +499,8 @@ def test_no_address_is_made_a_superuser_by_an_invitation(shop):
     """Owner, 2026-11-19: the view-all auto-promotion is removed - an invitation never changes a
     system role, whoever it names (viewall@ joins as the role it was invited with, nothing more)."""
     viewall = make_user("viewall@dailyminty.com", approved=False)
-    assert invite(shop["admin"], shop["entity"], email="viewall@dailyminty.com").status_code == 201
+    lead = member(shop["entity"], "lead@dailyminty.com", "admin")  # a customer can't invite the team
+    assert invite(lead, shop["entity"], email="viewall@dailyminty.com").status_code == 201
     viewall.refresh_from_db()
     assert (str(viewall.system_role), viewall.approved) == ("normal", False)
     entity_id, refusal = invitations.accept_invitation(Invitation.objects.get().token, viewall.id)

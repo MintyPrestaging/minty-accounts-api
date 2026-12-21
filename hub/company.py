@@ -34,6 +34,8 @@ from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from minty_db.models import CountryInfo, CurrencyInfo, Entity, Invitation, User, UserEntity
+from minty_shared.django.staff import staff_q
+from minty_shared.staff import hides, is_staff
 
 from core import subscription_client
 from hub import invitations
@@ -120,6 +122,8 @@ def _users_page(user: User, entity_id: str) -> dict:
     org = Entity.objects.get(id=entity_id)
     rows = (UserEntity.objects.filter(entity_id=entity_id, approved=True).select_related("user")
             .order_by("user__first_name", "user__last_name", "user__email"))
+    if not is_staff(user):  # a customer never sees Minty's team (the owner, 2026-12-21)
+        rows = rows.exclude(staff_q("user__"))
     # The tag is entities.subscriber_user_id (minty-db v0.9): the creator or whoever it was handed to,
     # on a trial too; subscription-api keeps it on the payer once billing is confirmed.
     subscriber = str(org.subscriber_user_id) if org.subscriber_user_id else None
@@ -152,7 +156,7 @@ def _users_page(user: User, entity_id: str) -> dict:
         "company": {"id": str(org.id), "name": org.name},
         "modules": sorted(_modules([org.id]).get(str(org.id), set())),
         "members": [member(row) for row in rows],
-        "invitations": [invitation(inv) for inv in invitations.pending_invitations(entity_id)],
+        "invitations": [invitation(inv) for inv in invitations.pending_invitations(entity_id, user)],
         "roles": [{"value": r, "label": role_label(r)} for r in ASSIGNABLE
                   if can_manage_role_assignment_for_entity(user, r, entity_id)],
         "can_invite": can_invite,
@@ -180,6 +184,8 @@ def company_invite(request: HttpRequest) -> HttpResponse:
     problem = invite_address_error(email) if email else "I need an email address to send the invitation to."
     if problem:
         return refuse(request, problem, 400)
+    if refusal := invitations.team_address_refusal(user, email):
+        return refuse(request, refusal, 400)
     if role not in ASSIGNABLE:
         return refuse(request, "Pick one of the roles offered.", 400)
     if not first_name or not last_name:
@@ -202,7 +208,7 @@ def company_invite(request: HttpRequest) -> HttpResponse:
 
 def _invitation_to_manage(request, user, entity_id, invitation_id, verb: str):
     inv = Invitation.objects.filter(id=invitation_id).first() if _uuid(invitation_id) else None
-    if inv is None or str(inv.entity_id) != entity_id:
+    if inv is None or str(inv.entity_id) != entity_id or hides(user, {"email": inv.email}):
         return refuse(request, "Hmm, I couldn't find that invitation.", 404), None
     if not can_manage_role_assignment_for_entity(user, str(inv.role or ""), entity_id):
         return refuse(request, f"I can't let you {verb} an invitation for a role at or above your own.", 403), None
@@ -293,11 +299,15 @@ def _not_pending_subscriber(member_id: str, entity_id: str) -> None:
 
 
 def _not_last_admin(role: str, member_id: str, entity_id: str, action: str) -> None:
-    """Never the company's only admin (approved, on a live account)."""
+    """Never the company's only admin (approved, on a live account). A customer's company always
+    keeps an admin of its own: one of Minty's team does not count as another admin when a customer
+    is the one leaving or stepping down (the owner, 2026-12-21)."""
     if not role_at_least(role, Role.ADMIN.value):
         return
-    others = [row for row in UserEntity.objects.filter(entity_id=entity_id, approved=True).exclude(user_id=member_id)
-              if role_at_least(row.role, Role.ADMIN.value)]
+    rows = UserEntity.objects.filter(entity_id=entity_id, approved=True).exclude(user_id=member_id)
+    if not is_staff(User.objects.filter(id=member_id).only("email", "username", "xero_email").first()):
+        rows = rows.exclude(staff_q("user__"))
+    others = [row for row in rows if role_at_least(row.role, Role.ADMIN.value)]
     if others:
         deactivated = {str(u) for u in User.objects.filter(id__in=[r.user_id for r in others], approved=False)
                        .values_list("id", flat=True)}
@@ -331,8 +341,10 @@ def company_member(request: HttpRequest, member_id: str) -> HttpResponse:
     if early is not None:
         return early
     member_id = _uuid(member_id)
-    membership = UserEntity.objects.filter(user_id=member_id, entity_id=entity_id).first() if member_id else None
-    if membership is None:
+    membership = (UserEntity.objects.filter(user_id=member_id, entity_id=entity_id).select_related("user").first()
+                  if member_id else None)
+    # One of Minty's team is no one a customer can find (the owner, 2026-12-21).
+    if membership is None or hides(user, membership.user):
         return refuse(request, "I couldn't find that person on this entity.", 404)
     current = str(membership.role or "")
     try:

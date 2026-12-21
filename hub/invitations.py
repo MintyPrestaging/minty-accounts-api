@@ -32,6 +32,8 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
 from minty_db.models import Entity, Invitation, SubscriptionTransfer, User, UserEntity
+from minty_shared.django.staff import staff_q
+from minty_shared.staff import hides, is_staff, shown_person
 
 from hub.mail_dark import DARK_META, DARK_STYLE
 
@@ -69,6 +71,18 @@ def resend_cooldown_remaining(invitation) -> int:
 
 def _expired(invitation: Invitation) -> bool:
     return invitation.expires_at is not None and datetime.now(UTC) > invitation.expires_at
+
+
+#: A customer inviting an address on Minty's own domains (the owner, 2026-12-21): refused the
+#: same way whether or not that person is already in the entity, so the answer never shows a
+#: hidden team member is there.
+TEAM_ADDRESS_REFUSED = "This address can't be invited. Contact Minty Support if you need help."
+
+
+def team_address_refusal(viewer, email: str) -> str | None:
+    """:data:`TEAM_ADDRESS_REFUSED` when a customer ``viewer`` invites one of Minty's team, else None.
+    The team invite anyone, as before."""
+    return TEAM_ADDRESS_REFUSED if hides(viewer, {"email": email}) else None
 
 
 def create_invitation(entity_id, email: str, role: str, invited_by, first_name: str = "",
@@ -194,8 +208,13 @@ def landing_after_accept() -> str:
     return "/entity"
 
 
-def pending_invitations(entity_id) -> list[Invitation]:
-    return list(Invitation.objects.filter(entity_id=entity_id, status="pending").order_by("-created_at"))
+def pending_invitations(entity_id, viewer) -> list[Invitation]:
+    """The company's pending invitations as ``viewer`` may see them: one to a team address is left
+    out for a customer (``minty_shared.staff``; the owner, 2026-12-21)."""
+    rows = Invitation.objects.filter(entity_id=entity_id, status="pending")
+    if not is_staff(viewer):
+        rows = rows.exclude(staff_q(fields=("email",)))
+    return list(rows.order_by("-created_at"))
 
 
 def cancel_invitation(invitation_id) -> tuple[bool, str | None]:
@@ -241,6 +260,8 @@ def send_invitation_email(invitation: Invitation, first_name: str = "", last_nam
         inviter = User.objects.filter(id=invitation.invited_by).first() if invitation.invited_by else None
         inviter_name = (" ".join(p.strip() for p in (inviter.first_name, inviter.last_name) if p and p.strip())
                         if inviter else "") or "A team member"
+        # The reader is the invited address: a customer never sees a team member's name.
+        inviter_name, _ = shown_person({"email": invitation.email}, inviter, inviter_name)
         accept_url = f"{settings.ACCOUNTS_API_URL}/invitation/accept/{invitation.token}"
         names = {k: v for k, v in (("fn", first_name or invitation.first_name or ""),
                                    ("ln", last_name or invitation.last_name or "")) if v}

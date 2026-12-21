@@ -31,6 +31,7 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from minty_db.models import Entity, EntityFunction, EntityFunctionMap, Invitation, User, UserEntity
 from minty_shared import tokens
+from minty_shared.staff import hides
 
 from core.flask_json import flask_json
 from core.logged import logged
@@ -184,7 +185,7 @@ def onboarding_invite(request: HttpRequest) -> HttpResponse:
             return _respond(request, {"error": "entity_id is required"}, 400)
         if not _may(user_id, Permission.USER_VIEW_ALL, entity_id):
             return _respond(request, {"error": "Access denied"}, 403)
-        return _respond(request, {"invitations": [_invite_payload(i) for i in invitations.pending_invitations(entity_id)]})
+        return _respond(request, {"invitations": [_invite_payload(i) for i in invitations.pending_invitations(entity_id, _user(user_id))]})
     payload = _body(request)
     entity_id = str(payload.get("entity_id") or "").strip()
     if not entity_id:
@@ -202,6 +203,8 @@ def onboarding_invite(request: HttpRequest) -> HttpResponse:
     if role not in ASSIGNABLE:
         return _respond(request, {"error": "Invalid role."}, 400)
     user = _user(user_id)
+    if refusal := invitations.team_address_refusal(user, email):
+        return _respond(request, {"error": refusal}, 400)
     if not can_manage_role_assignment_for_entity(user, role, entity_id):
         return _respond(request, {"error": "You cannot assign a role higher than your own."}, 403)
     invitation, error = invitations.create_invitation(entity_id, email, role, user.id, first_name, last_name)
@@ -227,7 +230,8 @@ def _invitation_to_manage(request, user_id: str, verb: str):
     if not invitation_id:
         return _respond(request, {"error": "invitation_id is required"}, 400), None
     inv = Invitation.objects.filter(id=invitation_id).first() if _uuid(invitation_id) else None
-    if inv is None:
+    # One to a team address is no invitation a customer can find (the owner, 2026-12-21).
+    if inv is None or hides(_user(user_id), {"email": inv.email}):
         return _respond(request, {"error": "Invitation not found."}, 404), None
     if not _may(user_id, Permission.USER_INVITE, inv.entity_id):
         return _respond(request, {"error": "Not authorized."}, 403), None

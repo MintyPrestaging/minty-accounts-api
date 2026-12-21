@@ -44,6 +44,7 @@ from minty_db.models import (
     User,
     UserEntity,
 )
+from minty_shared.staff import shown_person
 
 from core import subscription_client
 from hub import module_trials
@@ -95,14 +96,15 @@ def _company_day(iso: str, zone_name: str | None) -> str:
     return instant.astimezone(zone).date().isoformat()
 
 
-def _contact(person: User | None) -> str | None:
+def _contact(viewer: User, person: User | None) -> str | None:
     """The subscriber as "Name, address" (the user, 2026-12-10), or the address alone without a
     name. The address is their email, else their username (a v2-loaded person has no email; their
-    username is their address)."""
+    username is their address). One of Minty's team is "Minty Support" to a customer
+    (``minty_shared.staff``; the owner, 2026-12-21)."""
     if person is None:
         return None
-    name = f"{person.first_name or ''} {person.last_name or ''}".strip()
-    address = (person.email or "").strip() or (person.username or "").strip()
+    name, address = shown_person(viewer, person, f"{person.first_name or ''} {person.last_name or ''}".strip(),
+                                 (person.email or "").strip() or (person.username or "").strip())
     return ", ".join(part for part in (name, address) if part) or None
 
 
@@ -158,7 +160,8 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "trial_modules": sorted(trials),
             "trial_module_names": sorted(labels.get(code, code) for code in trials),
             "last_accessed_at": last.isoformat() if last else None,
-            "last_accessed_by": f"{accessor.first_name or ''} {accessor.last_name or ''}".strip() or None
+            "last_accessed_by": shown_person(
+                user, accessor, f"{accessor.first_name or ''} {accessor.last_name or ''}".strip())[0] or None
             if accessor else None,
             "role": str(role) if role else SystemRole.SUPERADMIN.value,
             "trial_ends_on": _company_day(min(trials.values(), key=datetime.fromisoformat), row.timezone)
@@ -173,7 +176,7 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "can_set_up": row.id not in locked_ids,
             # The subscriber's "name, address" (address alone without a name) on a row the person may
             # not open; else null.
-            "setup_contact": _contact(subscribers.get(row.subscriber_user_id)) if row.id in locked_ids else None,
+            "setup_contact": _contact(user, subscribers.get(row.subscriber_user_id)) if row.id in locked_ids else None,
             "created_at": row.created_at.astimezone(UTC).isoformat(),
             "last_viewed_at": seen.astimezone(UTC).isoformat() if seen else None,
             "can_manage_subscription": row.id in sees_subscription,
