@@ -499,7 +499,8 @@ def xero_signup_cancel(request: HttpRequest) -> HttpResponse:
 
 
 def email_handoff(request: HttpRequest) -> HttpResponse:
-    """Sign in on this origin, then the invited company, the signed ``next``, or the company list."""
+    """Sign in on this origin, then the entity list after an invitation, else the signed ``next``
+    or the company list."""
     if request.method not in ("GET", "HEAD"):
         return HttpResponseNotAllowed(["GET"])
     home = HttpResponseRedirect("/")
@@ -532,7 +533,7 @@ def email_handoff(request: HttpRequest) -> HttpResponse:
         user.refresh_from_db()
         sign_in(request, user)
         logger.info("Handoff: user %s accepted an invite to entity %s", user.id, entity_id)
-        return HttpResponseRedirect(invitations.landing_after_accept(entity_id))
+        return HttpResponseRedirect(invitations.landing_after_accept())
     if not user.approved:
         logger.warning("Handoff: user %s is not approved; to sign-in", user.id)
         return home

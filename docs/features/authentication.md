@@ -83,8 +83,8 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    **Single use (2026-11-06):** verify parks the hand-off as a pending `django_session` row
    (5 minutes) and the URL carries its key, signed (`HANDOFF_SALT`); the landing deletes the row
    and signs in only when the delete removed it, so a replay, a copied link or a second tab signs
-   nobody in. An invitation is accepted first and lands on that company's address - or, while the
-   company is still onboarding, on the company list (section 2.3); otherwise the
+   nobody in. An invitation is accepted first and lands on the company list (section 2.3;
+   owner, 2026-12-16); otherwise the
    parked `next` (checked again), else `/index` - the company list - for everyone, a superadmin
    included.
 
@@ -138,7 +138,11 @@ a used or expired link says so there, and someone else signed in is signed out f
 warning (§2.4). The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
-approves the person and marks the invitation accepted. **An invitation sent with a
+approves the person and marks the invitation accepted. **Every accepted invitation lands on the
+entity list (`invitations.landing_after_accept`, both sign-ins; owner, 2026-12-16)**, whatever the
+company's modules or the person's role - never the company's Petty Cash or Module & Subscription
+first. The list holds the company at once (it reads `GET /api/me/entities` fresh on arrival), and
+its card routes on to Petty Cash, Payment Request or Module & Subscription. **An invitation sent with a
 subscription transfer (invite + transfer, the owner 2026-12-12; minty-db v0.32
 `subscription_transfer.invitation_id`):**
 - minty-subscription-api asks `/api/onboarding/invite` for an admin invitation with
@@ -153,7 +157,7 @@ subscription transfer (invite + transfer, the owner 2026-12-12; minty-db v0.32
 
 **Into a company still onboarding (owner,
 2026-12-08): only the person who started the setup finishes it.** The invitee lands on the company
-list (`invitations.landing_after_accept`, both sign-ins), not in the company. Its row there is not
+list like every invitee, and stays out of the company. Its row there is not
 a link (`can_set_up: false`), and every way into the wizard refuses them:
 - The hand-offs (`/entity/<co>/modules`, `/handoff/petty-cash-web`) send anyone but the company's
   subscriber (`entities.subscriber_user_id`, the creator from creation) or a superuser to the list,

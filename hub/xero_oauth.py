@@ -554,7 +554,7 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
         _login(request, user)
         logger.info("Xero login: user %s accepted invite to entity %s.", user.id, entity_id_accepted)
         flash(request, "Invitation accepted — welcome aboard!", "success")
-        return HttpResponseRedirect(landing_after_accept(entity_id_accepted))
+        return HttpResponseRedirect(landing_after_accept())
 
     _login(request, user)
     # Whatever a pre-sign-in request left queued ("couldn't find that one") would toast beside

@@ -185,15 +185,13 @@ def transfer_landing(token: str, user_id) -> tuple[str | None, str | None]:
     return TRANSFER_REQUESTS_LANDING, None
 
 
-def landing_after_accept(entity_id) -> str:
-    """Where an accepted invitation lands: the company's Petty Cash, or - while the company is
-    still onboarding - the company list (owner, 2026-12-08: only the person who started setup
-    finishes it; the invitee waits on the list until the company is live)."""
-    from hub.addresses import company_path
-
-    if Entity.objects.filter(id=entity_id, status="onboarding").exists():
-        return "/entity"
-    return company_path(entity_id, "petty-cash")
+def landing_after_accept() -> str:
+    """Where an accepted invitation lands: the entity list, whatever the company's modules or
+    the person's role (owner, 2026-12-16). Opening the company from there routes on to Petty Cash,
+    Payment Request or Module & Subscription; a company still onboarding stays locked there to all
+    but the person setting it up (owner, 2026-12-08). Transfer invitations land elsewhere
+    (``transfer_landing``)."""
+    return "/entity"
 
 
 def pending_invitations(entity_id) -> list[Invitation]:

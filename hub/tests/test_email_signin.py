@@ -399,24 +399,44 @@ def test_a_used_invitation_says_so_on_the_sign_in_page(db):
     assert notice["category"] == "warning" and "doesn't work anymore" in notice["message"]
 
 
-def test_an_invitee_signs_up_by_code_and_lands_in_the_company(invited):
-    company, invitation = invited
+def accept_by_code(invitation):
+    """The invitee signs up by code through the invitation; the hand-off's answer."""
     client = Client()
     assert ask(client, "invitee@test.com", invite=invitation.token).status_code == 200
     verified = verify(client, "invitee@test.com", invite=invitation.token, first_name="Ivy", last_name="Lee",
-                      terms_accepted=True, terms_version=LIVE)
+                      terms_accepted=True, terms_version=LIVE,
+                      privacy_version=registry.current_version(registry.PRIVACY))
     assert verified.status_code == 200, verified.json()
-    landed = follow_handoff(client, verified)
-    assert landed["Location"] == f"/entity/{str(company.id)[:8]}/olive-and-vine/petty-cash"
+    return follow_handoff(client, verified)
+
+
+def listed_for(user, monkeypatch):
+    """The names ``GET /api/me/entities`` gives this person (what minty-web's list draws)."""
+    from core import subscription_client
+    from hub.tests.test_public_and_transport import token
+
+    monkeypatch.setattr(subscription_client, "attention", lambda entity_ids: {})
+    resp = Client().get("/api/me/entities", HTTP_AUTHORIZATION=f"Bearer {token(user.id)}", HTTP_ORIGIN=HUB)
+    assert resp.status_code == 200, resp.content
+    return [e["name"] for e in resp.json()["entities"]]
+
+
+def test_an_invitee_signs_up_by_code_and_lands_on_the_entity_list(invited, monkeypatch):
+    """Owner, 2026-12-16: an accepted invitation always lands on the entity list, which already
+    holds the company just joined."""
+    company, invitation = invited
+    assert accept_by_code(invitation)["Location"] == "/entity"
     user = User.objects.get(email="invitee@test.com")
+    assert listed_for(user, monkeypatch) == ["Olive & Vine"]
     member = UserEntity.objects.get(user_id=user.id, entity_id=company.id)
     assert (str(member.role), member.approved) == ("cashier", True)
     assert str(Invitation.objects.get(id=invitation.id).status) == "accepted"
-    assert TermsConsent.objects.get(user_id=user.id).source == "signup_invite"
+    assert set(TermsConsent.objects.filter(user_id=user.id).values_list("source", flat=True)) == {"signup_invite"}
 
 
 def test_an_invitee_into_a_company_still_onboarding_lands_on_the_company_list(invited):
-    """Owner, 2026-12-08: only the creator finishes setup; an invitee is sent to the company list."""
+    """Owner, 2026-12-08: only the creator finishes setup; like every invitee (2026-12-16) they land
+    on the list."""
     company, invitation = invited
     Entity.objects.filter(id=company.id).update(status="onboarding")
     client = Client()
@@ -427,6 +447,23 @@ def test_an_invitee_into_a_company_still_onboarding_lands_on_the_company_list(in
     assert follow_handoff(client, verified)["Location"] == "/entity"
     user = User.objects.get(email="invitee@test.com")
     assert UserEntity.objects.filter(user_id=user.id, entity_id=company.id, approved=True).exists()
+
+
+@pytest.mark.parametrize("role", ["accountant", "cashier"])
+@pytest.mark.parametrize("modules", [(), ("PAYMENT_REQUEST",), ("PETTY_CASH", "PAYMENT_REQUEST")])
+def test_every_invitee_lands_on_the_list_whatever_the_modules_and_role(invited, role, modules):
+    """Owner, 2026-12-16: never Module & Subscription or Petty Cash first, even with Petty Cash off;
+    the list's card routes on from there."""
+    from minty_db.models import EntityFunction, EntityFunctionMap
+
+    company, invitation = invited
+    Invitation.objects.filter(id=invitation.id).update(role=role)
+    for code in modules:
+        function = EntityFunction.objects.create(id=uuid.uuid4(), function_code=code, function_name=code)
+        EntityFunctionMap.objects.create(entity_id=company.id, entity_function_id=function.id, is_enabled=True)
+    assert accept_by_code(invitation)["Location"] == "/entity"
+    user = User.objects.get(email="invitee@test.com")
+    assert str(UserEntity.objects.get(user_id=user.id, entity_id=company.id).role) == role
 
 
 def test_accepting_an_invitation_while_signed_in_keeps_every_tab_working(invited):
@@ -450,7 +487,7 @@ def test_accepting_an_invitation_while_signed_in_keeps_every_tab_working(invited
     verified = verify(browser, "invitee@test.com", invite=invitation.token, terms_accepted=True, terms_version=LIVE)
     assert verified.status_code == 200, verified.json()
     landed = follow_handoff(browser, verified)
-    assert landed["Location"] == f"/entity/{str(company.id)[:8]}/olive-and-vine/petty-cash"
+    assert landed["Location"] == "/entity"
     assert str(Invitation.objects.get(id=invitation.id).status) == "accepted"
 
     assert browser.session[hub_session.LOGIN_SID_KEY] == sid  # the same sign-in
@@ -505,7 +542,7 @@ def test_a_transfer_invitation_whose_transfer_ended_is_an_ordinary_invitation(tr
     ask(client, "invitee@test.com", invite=invitation.token)
     verified = verify(client, "invitee@test.com", invite=invitation.token, first_name="Ivy", last_name="Lee",
                       terms_accepted=True, terms_version=LIVE)
-    assert follow_handoff(client, verified)["Location"].endswith("/petty-cash")
+    assert follow_handoff(client, verified)["Location"] == "/entity"
     user = User.objects.get(email="invitee@test.com")
     assert UserEntity.objects.filter(user_id=user.id, entity_id=company.id, approved=True).exists()
 
