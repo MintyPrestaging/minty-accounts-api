@@ -250,7 +250,12 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
 - **Users.** The members, the pending invitations, the roles this person may give, and the
   "Subscriber" tag: `entities.subscriber_user_id` (minty-db v0.9; the creator or whoever it was handed
   to, on a trial too - subscription-api keeps it on the payer once billing is confirmed). It was the
-  payer until 2026-11-13, so a trial company tagged nobody.
+  payer until 2026-11-13, so a trial company tagged nobody. Cashier and up open it (`ENTITY_VIEW`;
+  owner, 2026-12-22 - shop manager and up until then), and so the old `/entity/<co>/settings/users`
+  address: a cashier gets the members read-only - every row's `can_change_role`/`can_remove` false
+  (they hold neither right), no `roles`, `can_invite` false - and `invitations` empty; the pending
+  invitations stay shop manager and up (`USER_VIEW_ALL`, unchanged in `minty_shared.policy`;
+  onboarding's invitation list keeps it).
 - **Minty's team hidden from customers** (owner, 2026-12-21; `docs/features/authentication.md` 5.1).
   For a caller on neither `@oliveandvinehk.com` nor `@dailyminty.com`, the Users tab leaves out
   members on those domains (by `email`, `username` or `xero_email`, in SQL) and invitations to those
@@ -262,6 +267,13 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   that person is already in or invited - before the 409s below, so they reveal nothing). A team
   admin does not count as the other admin when the customer's last admin would be removed or
   demoted (409, the last-admin sentence). A team caller sees, invites and manages everyone as before.
+  **The entity's subscriber is never hidden from that entity** (owner, 2026-12-22): a team member who
+  is its `entities.subscriber_user_id` is listed (with the Subscriber tag), acted on by the normal
+  rules (no 404), counted as the other admin, named for real in `last_accessed_by` / `setup_contact`
+  (always the subscriber) and in the invitation email they send - each row judged by its own
+  entity's subscriber, loaded with the rows. Once they stop being subscriber they are hidden again.
+  Invitations to team addresses stay hidden and refused (the subscriber is already a member). The
+  rule applies to cashiers too.
 - **Invitations** (`hub/invitations.py`, Flask's invite service).
   - The address follows the invitations' email rule and both names are needed; the role is one of
     the four assignable roles.

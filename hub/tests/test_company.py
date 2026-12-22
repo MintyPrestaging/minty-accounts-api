@@ -140,9 +140,24 @@ def test_the_subscriber_tag_is_entities_subscriber_not_a_rank_or_the_payer(shop,
     assert tagged() == ["acc@test.com"]
 
 
-def test_a_cashier_may_not_open_the_tab(shop):
+def test_a_cashier_sees_the_members_read_only_and_no_invitations(shop):
+    """The owner, 2026-12-22: a cashier opens the tab - the members, nothing to change, and not the
+    pending invitations (those stay shop manager and up, USER_VIEW_ALL)."""
+    sent = invite(shop["admin"], shop["entity"])
+    assert sent.status_code == 201, sent.json()
     resp = call("get", "/api/me/company/users", shop["cashier"], shop["entity"].id)
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have permission to see this entity's users."})
+    assert resp.status_code == 200, resp.json()
+    page = resp.json()
+    assert {m["email"] for m in page["members"]} == {"admin@test.com", "acc@test.com", "mgr@test.com", "cash@test.com"}
+    assert all(m["can_change_role"] is False and m["can_remove"] is False for m in page["members"])
+    assert (page["invitations"], page["roles"], page["can_invite"]) == ([], [], False)
+    assert [i["email"] for i in users_page(shop["manager"], shop["entity"])["invitations"]] == ["new@test.com"]
+
+
+def test_someone_below_cashier_may_not_open_the_tab(shop):
+    UserEntity.objects.filter(user_id=shop["cashier"].id).update(approved=False)
+    resp = call("get", "/api/me/company/users", shop["cashier"], shop["entity"].id)
+    assert resp.status_code == 403
 
 
 def test_a_role_change_is_the_role_only_and_checked_against_rank(shop):

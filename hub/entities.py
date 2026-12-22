@@ -99,12 +99,13 @@ def _company_day(iso: str, zone_name: str | None) -> str:
 def _contact(viewer: User, person: User | None) -> str | None:
     """The subscriber as "Name, address" (the user, 2026-12-10), or the address alone without a
     name. The address is their email, else their username (a v2-loaded person has no email; their
-    username is their address). One of Minty's team is "Minty Support" to a customer
-    (``minty_shared.staff``; the owner, 2026-12-21)."""
+    username is their address). The person is the entity's subscriber, so one of Minty's team is
+    named for real here too (``minty_shared.staff``; the owner, 2026-12-22)."""
     if person is None:
         return None
     name, address = shown_person(viewer, person, f"{person.first_name or ''} {person.last_name or ''}".strip(),
-                                 (person.email or "").strip() or (person.username or "").strip())
+                                 (person.email or "").strip() or (person.username or "").strip(),
+                                 subscriber=person.id)
     return ", ".join(part for part in (name, address) if part) or None
 
 
@@ -161,7 +162,8 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "trial_module_names": sorted(labels.get(code, code) for code in trials),
             "last_accessed_at": last.isoformat() if last else None,
             "last_accessed_by": shown_person(
-                user, accessor, f"{accessor.first_name or ''} {accessor.last_name or ''}".strip())[0] or None
+                user, accessor, f"{accessor.first_name or ''} {accessor.last_name or ''}".strip(),
+                subscriber=row.subscriber_user_id)[0] or None
             if accessor else None,
             "role": str(role) if role else SystemRole.SUPERADMIN.value,
             "trial_ends_on": _company_day(min(trials.values(), key=datetime.fromisoformat), row.timezone)

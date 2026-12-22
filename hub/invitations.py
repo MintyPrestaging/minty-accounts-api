@@ -261,8 +261,10 @@ def send_invitation_email(invitation: Invitation, first_name: str = "", last_nam
         inviter = User.objects.filter(id=invitation.invited_by).first() if invitation.invited_by else None
         inviter_name = (" ".join(p.strip() for p in (inviter.first_name, inviter.last_name) if p and p.strip())
                         if inviter else "") or "A team member"
-        # The reader is the invited address: a customer never sees a team member's name.
-        inviter_name, _ = shown_person({"email": invitation.email}, inviter, inviter_name)
+        # The reader is the invited address: a customer never sees a team member's name, unless the
+        # inviter is the entity's subscriber (the owner, 2026-12-22).
+        inviter_name, _ = shown_person({"email": invitation.email}, inviter, inviter_name,
+                                       subscriber=entity.subscriber_user_id if entity else None)
         accept_url = f"{settings.ACCOUNTS_API_URL}/invitation/accept/{invitation.token}"
         names = {k: v for k, v in (("fn", first_name or invitation.first_name or ""),
                                    ("ln", last_name or invitation.last_name or "")) if v}

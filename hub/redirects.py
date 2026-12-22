@@ -106,8 +106,9 @@ def settings_general(request: HttpRequest, entity_id) -> HttpResponse:
 
 
 def settings_users(request: HttpRequest, entity_id) -> HttpResponse:
-    early, user = _gate(request, "settings_users", entity_id, permission=Permission.USER_VIEW_ALL,
-                        denied="You do not have permission to view all users for this entity.")
+    """The hub's Users tab: cashier and up, as the page itself (the owner, 2026-12-22)."""
+    early, user = _gate(request, "settings_users", entity_id, permission=Permission.ENTITY_VIEW,
+                        denied="You do not have permission to view this entity's users.")
     return early or _to_hub_tab(request, user, entity_id, "users")
 
 

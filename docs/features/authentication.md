@@ -522,9 +522,17 @@ record names one of them (last accessed by, submitted/published by, audit rows, 
 inviter in an invitation email to a customer address) the customer gets **"Minty Support"** and no
 email. Team viewers see everything as before. Nothing stored changes - only what is sent to a
 customer. The viewer is always the server's own user row for the request, never client input.
+**The one exception (owner, 2026-12-22): the entity's subscriber.** A team member who is an
+entity's subscriber (`entities.subscriber_user_id`) is shown to that entity's customers like anyone
+else, everywhere: listed, acted on by the normal rules, named for real, counted as an admin. Once
+they stop being its subscriber they are hidden again. Invitations to team addresses stay hidden and
+refused. The rule holds for every customer role, the cashiers who see the Users tab's members since
+2026-12-22 included.
 One implementation for every backend (accounts, subscription, petty cash, payment request,
 onboarding): `minty_shared.staff` (`is_staff`, `hides`, `shown_person`, `SUPPORT_LABEL`) and, for
-lists filtered in SQL, `minty_shared.django.staff.staff_q` (minty-shared-py v0.37). Here:
+lists filtered in SQL, `minty_shared.django.staff.staff_q` (minty-shared-py v0.37); the subscriber
+exception is `subscriber=` on `hides` / `shown_person` and `hidden_q` (staff_q less the subscriber;
+v0.40). Here:
 `GET /api/me/company/users`, `PATCH/DELETE /api/me/company/users/<id>`, the Users tab's and
 onboarding's invitation list, cancel and resend, `GET /api/me/entities`' `last_accessed_by` and
 `setup_contact`, the invitation email, inviting (both invite routes, `invitations.team_address_refusal`)

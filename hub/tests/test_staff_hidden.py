@@ -3,7 +3,11 @@
 A person on ``@oliveandvinehk.com`` or ``@dailyminty.com`` - by ``email``, ``username`` or
 ``xero_email``, case ignored - is left out of a customer's member and invitation lists, is a 404 when
 a customer acts on them by id, and is "Minty Support" with no email wherever a record names them. A
-team viewer sees everything as before. Nothing stored changes."""
+team viewer sees everything as before. Nothing stored changes.
+
+The one exception (the owner, 2026-12-22): a team member who is the entity's subscriber
+(``entities.subscriber_user_id``) is shown to that entity like anyone else - listed, acted on, named,
+counted as an admin - until they stop being its subscriber."""
 
 from __future__ import annotations
 
@@ -151,16 +155,15 @@ def test_the_entity_list_names_a_team_member_minty_support_to_a_customer(team, m
     User.objects.filter(id=team["by_email"].id).update(first_name="Sam", last_name="Support")
     Entity.objects.filter(id=entity.id).update(last_accessed_by_user_id=team["by_email"].id,
                                                last_accessed_at=datetime.now(UTC), status="onboarding",
-                                               subscriber_user_id=team["by_email"].id)
+                                               subscriber_user_id=team["accountant"].id)
 
     def row(person):
         return next(e for e in get(person).json()["entities"] if e["id"] == str(entity.id))
 
     seen = row(team["admin"])
-    assert (seen["last_accessed_by"], seen["setup_contact"]) == ("Minty Support", "Minty Support")
+    assert (seen["last_accessed_by"], seen["setup_contact"]) == ("Minty Support", "Acc Member, acc@test.com")
     teammate = row(team["by_xero"])
-    assert (teammate["last_accessed_by"], teammate["setup_contact"]) == ("Sam Support",
-                                                                          "Sam Support, Support@DailyMinty.com")
+    assert teammate["last_accessed_by"] == "Sam Support"
     # nothing stored changes
     assert Entity.objects.get(id=entity.id).last_accessed_by_user_id == team["by_email"].id
 
@@ -235,3 +238,78 @@ def test_a_team_admin_still_goes_while_a_customer_admin_remains(team):
     lead = member(team["entity"], "lead@dailyminty.com", "admin")
     removed = call("delete", f"/api/me/company/users/{team['by_email'].id}", lead, team["entity"].id)
     assert removed.status_code == 200, removed.json()
+
+
+# ---- the entity's subscriber is shown (the owner, 2026-12-22) ---------------------------------
+
+
+def subscribe(team, who="by_email"):
+    Entity.objects.filter(id=team["entity"].id).update(subscriber_user_id=team[who].id)
+
+
+def test_a_team_subscriber_is_listed_to_the_customers_with_the_tag(team):
+    subscribe(team)
+    page = users_page(team["admin"], team["entity"])
+    rows = {m["email"]: m for m in page["members"]}
+    assert set(rows) == CUSTOMERS | {"Support@DailyMinty.com"}, "the rest of the team stay hidden"
+    assert rows["Support@DailyMinty.com"]["subscriber"] is True
+    assert [i["email"] for i in page["invitations"]] == ["friend@test.com"], "team invitations stay hidden"
+
+
+def test_a_team_subscriber_is_hidden_again_once_they_hand_it_over(team):
+    subscribe(team)
+    subscribe(team, "by_xero")
+    page = users_page(team["admin"], team["entity"])
+    assert {m["email"] for m in page["members"]} == CUSTOMERS | {"xero.helper@test.com"}
+
+
+def test_a_customer_acts_on_a_team_subscriber_by_the_normal_rules(team):
+    subscribe(team, "by_xero")
+    changed = call("patch", f"/api/me/company/users/{team['by_xero'].id}", team["admin"], team["entity"].id,
+                   {"role": "shop_manager"})
+    assert changed.status_code == 200, changed.json()
+    removed = call("delete", f"/api/me/company/users/{team['by_xero'].id}", team["admin"], team["entity"].id)
+    assert removed.status_code == 409 and "subscriber" in removed.json()["error"]
+
+
+def test_a_team_subscriber_is_the_customers_other_admin(team):
+    subscribe(team)
+    demoted = call("patch", f"/api/me/company/users/{team['admin'].id}", team["by_email"], team["entity"].id,
+                   {"role": "accountant"})
+    assert demoted.status_code == 200, demoted.json()
+
+
+def test_the_entity_list_names_a_team_subscriber_for_real(team, monkeypatch):
+    from core import subscription_client
+    from hub.tests.test_entities import get
+
+    monkeypatch.setattr(subscription_client, "attention", lambda ids: {})
+    entity = team["entity"]
+    User.objects.filter(id=team["by_email"].id).update(first_name="Sam", last_name="Support")
+    Entity.objects.filter(id=entity.id).update(last_accessed_by_user_id=team["by_email"].id,
+                                               last_accessed_at=datetime.now(UTC), status="onboarding",
+                                               subscriber_user_id=team["by_email"].id)
+    seen = next(e for e in get(team["admin"]).json()["entities"] if e["id"] == str(entity.id))
+    assert (seen["last_accessed_by"], seen["setup_contact"]) == ("Sam Support", "Sam Support, Support@DailyMinty.com")
+
+
+def test_an_invitation_from_a_team_subscriber_names_them(team):
+    subscribe(team)
+    User.objects.filter(id=team["by_email"].id).update(first_name="Sam", last_name="Support")
+    sent = invite(User.objects.get(id=team["by_email"].id), team["entity"], email="newcomer@test.com")
+    assert sent.status_code == 201, sent.json()
+    message, = mail.outbox
+    assert "Sam Support" in message.body and "Minty Support" not in message.body
+
+
+def test_a_customer_still_cannot_invite_a_team_subscribers_address(team):
+    subscribe(team)
+    resp = invite(team["admin"], team["entity"], email="Support@DailyMinty.com")
+    assert (resp.status_code, resp.json()) == (400, {"error": invitations.TEAM_ADDRESS_REFUSED})
+
+
+def test_a_customer_cashier_sees_the_team_subscriber_but_not_the_team(team):
+    subscribe(team)
+    page = users_page(team["cashier"], team["entity"])
+    assert {m["email"] for m in page["members"]} == CUSTOMERS | {"Support@DailyMinty.com"}
+    assert page["invitations"] == []
