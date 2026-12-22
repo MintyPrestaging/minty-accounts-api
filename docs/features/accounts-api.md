@@ -751,6 +751,10 @@ contacts step and its Try again that also refused one were removed by the user, 
     (`relink_contact`, `merged_in_xero`).
   - This runs before the list's new contacts are added, so the kept contact is never a second row
     first.
+  - The missing list is made once, outside the sync lock. A row merged before its turn (by an earlier
+    relink in the run, or by another sync of the company) is skipped with no Xero call, and a relink
+    refused as gone (`NOT_FOUND`, 404) is logged at INFO as already followed - not the "not following
+    Xero's merge" WARNING of the 2026-12-16 logs (2026-12-22).
 - **A linked contact takes Xero's name at the link** (the user, 2026-11-27; it kept its Minty name until
   the next sync silently renamed it): matching's `_link_supplier`, the sync's link by name and
   `relink_contact` go through `sync.take_xero_name`, which renames it and relabels its bills

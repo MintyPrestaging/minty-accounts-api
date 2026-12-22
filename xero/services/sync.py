@@ -196,6 +196,10 @@ def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) 
                     entity_id, FOLLOW_MERGES_PER_RUN)
     followed = 0
     for row in missing[:FOLLOW_MERGES_PER_RUN]:
+        # The list is made once, outside the lock: a row merged since (by an earlier relink in this run,
+        # or by another sync of the company) is done - no Xero call, no warning (logs of 2026-12-16)
+        if not Contact.objects.filter(id=row.id, record_status="active", merged_into__isnull=True).exists():
+            continue
         try:
             found = contact_by_id(access_token, org, row.xero_contact_id)
         except (requests.RequestException, ValueError) as exc:
@@ -209,6 +213,10 @@ def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) 
             merge.relink_contact(entity_id, row.id, target, None, reason="merged_in_xero")
             followed += 1
         except merge.Refused as refusal:
+            if refusal.status == 404:  # merged between the check above and the relink: already followed
+                logger.info("xero sync: company %s contact %s already merged; Xero's merge into %s needs nothing",
+                            entity_id, row.id, target)
+                continue
             logger.warning("xero sync: company %s contact %s not following Xero's merge into %s: %s", entity_id,
                            row.id, target, refusal.message)
     return followed
