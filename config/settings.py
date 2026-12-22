@@ -11,7 +11,13 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
-from minty_shared.config import django_database, django_email, is_development, preview_origin_regex
+from minty_shared.config import (
+    app_env,
+    django_database,
+    django_email,
+    is_development,
+    preview_origin_regex,
+)
 from minty_shared.logctx import logging_config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,14 +31,14 @@ def _required(name: str) -> str:
     return value
 
 
-APP_ENV = os.environ.get("APP_ENV", "production")
+APP_ENV = app_env()  # development (local only), staging (hosted) or production; else refuses to boot
 DEVELOPMENT = is_development()
 # The same key as Flask and the other three APIs (they verify each other's tokens); Phase 1
 # signs nothing, but the service refuses to start without the key it will need.
 SECRET_KEY = _required("SECRET_KEY")
 # APP_ENV=development is the one switch for debug and every development-only feature (owner,
-# 2026-11-20; it replaced DJANGO_DEBUG), as in the other four APIs: the dev-* servers show Django's
-# debug pages, production never does.
+# 2026-11-20; it replaced DJANGO_DEBUG), as in the other four APIs. Development is local only (the
+# user, 2026-12-22): staging (hosted) and production never show Django's debug pages.
 DEBUG = DEVELOPMENT
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "*").split(",") if h.strip()]
 

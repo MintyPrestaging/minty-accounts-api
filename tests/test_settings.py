@@ -39,12 +39,14 @@ def test_a_missing_required_value_stops_the_start(missing, tmp_path):
 
 
 @pytest.mark.parametrize("app_env, expected", [
-    ("development", True), ("Development ", True), ("production", False), ("", False), (None, False),
+    ("development", True), ("Development ", True), ("staging", False), ("production", False), ("", False),
+    (None, False),
 ])
 def test_debug_and_the_draft_banner_follow_app_env_alone(app_env, expected, tmp_path):
     """Owner, 2026-11-20: APP_ENV=development is the one switch for debug and every
-    development-only feature (the draft banner here); anything else is production. The old
-    DJANGO_DEBUG and LEGAL_SHOW_DRAFT_BANNER are ignored."""
+    development-only feature (the draft banner here). The user, 2026-12-22: development is local
+    only; staging (hosted) shows neither. The old DJANGO_DEBUG and LEGAL_SHOW_DRAFT_BANNER are
+    ignored."""
     env = {k: v for k, v in os.environ.items() if k not in REQUIRED and k != "APP_ENV"}
     env.update(REQUIRED)
     if app_env is not None:
@@ -62,6 +64,17 @@ def test_debug_and_the_draft_banner_follow_app_env_alone(app_env, expected, tmp_
     result = subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == [str(expected), str(expected)]
+
+
+@pytest.mark.parametrize("raw", ["dev", "prod", "stage"])
+def test_an_unknown_app_env_stops_the_start(raw, tmp_path):
+    env = {k: v for k, v in os.environ.items() if k not in REQUIRED}
+    env.update(REQUIRED)
+    env.update({"APP_ENV": raw, "DJANGO_SETTINGS_MODULE": "config.settings", "PYTHONPATH": str(ROOT)})
+    code = "import dotenv; dotenv.load_dotenv = lambda *a, **k: False\nimport django; django.setup()\n"
+    result = subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "APP_ENV must be one of" in result.stderr
 
 
 def test_gunicorn_never_writes_its_access_line():
