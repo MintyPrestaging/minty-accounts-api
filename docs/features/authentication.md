@@ -592,7 +592,7 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
 
 A branch's previews are one SET of hosts, `https://pr-<branch>-<app>.dailyminty.com` for `my`,
 `payment-request`, `onboarding`, `pettycash` (and `www`), kept complete by the `.github` repo's
-`vercel-preview-set.yml` (minty-infra `CUTOVER.md` section 6). Where **`PREVIEW_ORIGIN_REGEX`** is
+`vercel-preview-set.yml` (the `.github` repo). Where **`PREVIEW_ORIGIN_REGEX`** is
 set, this service hands a person back into the set they came from instead of the configured front
 ends (`hub/links.py`):
 
