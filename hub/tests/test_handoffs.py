@@ -56,7 +56,8 @@ def shop(db):
     codes = {code: EntityFunction.objects.create(id=uuid.uuid4(), function_code=code, function_name=code)
              for code in ("PETTY_CASH", "PAYMENT_REQUEST")}
     owner, stranger = make_user("owner@test.com"), make_user("stranger@test.com")
-    entity = Entity.objects.create(id=uuid.uuid4(), name="Vine Café Central", status="connected", xero_org_id="t-1")
+    entity = Entity.objects.create(id=uuid.uuid4(), name="Vine Café Central", status="connected", xero_org_id="t-1",
+                                   business_type="general")
     UserEntity.objects.create(user_id=owner.id, entity_id=entity.id, role="admin", approved=True)
 
     def modules(*on):

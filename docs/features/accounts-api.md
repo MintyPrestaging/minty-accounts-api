@@ -784,3 +784,10 @@ contacts step and its Try again that also refused one were removed by the user, 
   (the owner, 2026-12-09); a Xero BANK account another active account holds: 409 `{error}` - choose a
   different one (`matching.BANK_TAKEN`). `matching.GONE_FROM_XERO` is the doc's sentence.
 - Tests: `hub/tests/test_company_merge.py`, `hub/tests/test_xero_matching.py` (A3), `xero/tests/test_sync.py`.
+
+## Usage and error tracking (2026-12-22)
+
+`POST /api/v1/ui-events` takes the front ends' page events and errors into `ui_event`, and this
+service writes its own `api_error` and `job_error` rows (`xero_sync`, `xero_token_refresh`,
+`email_sign_in_code`, `email_invitation`, `email_contact`, `ui_event_prune`) and prunes the table.
+The whole design: [ui-events.md](ui-events.md). Tests: `hub/tests/test_ui_events.py`.

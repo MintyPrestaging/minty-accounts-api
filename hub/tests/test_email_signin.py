@@ -377,7 +377,8 @@ def test_the_hand_off_url_is_on_the_public_address(db, settings):
 @pytest.fixture
 def invited(db):
     owner = make_user("boss@test.com")
-    company = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="connected")
+    company = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="connected",
+                                     business_type="general")
     UserEntity.objects.create(user_id=owner.id, entity_id=company.id, role="admin", approved=True)
     invitation, error = invitations.create_invitation(company.id, "invitee@test.com", "cashier", owner.id, "Ivy", "Lee")
     assert error is None

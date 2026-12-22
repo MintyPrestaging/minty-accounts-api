@@ -55,6 +55,7 @@ class Xero:
 def hold(entity, connector, tenant="t-1", name="Xero Org Ltd"):
     """``entity`` connected to ``tenant`` by ``connector``, with a token and a cache."""
     Entity.objects.filter(id=entity.id).update(xero_org_id=tenant, xero_tenant_name=name, status="connected",
+                                               business_type="general",
                                                connected_by_user_id=connector.id,
                                                last_connected_at=datetime(2026, 9, 1, 2, 0, tzinfo=UTC))
     UserToken.objects.update_or_create(user_id=connector.id, defaults={"access_token": "a", "refresh_token": "r",
@@ -425,7 +426,7 @@ def test_only_those_who_may_invite_do_and_never_above_their_own_role(invited):
     _admin, company = invited
     # Past onboarding: while it is still onboarding only its creator reaches these routes at all
     # (owner, 2026-12-08; test_an_invited_member_cannot_shape_the_setup_only_its_creator_can).
-    Entity.objects.filter(id=company.id).update(status="connected")
+    Entity.objects.filter(id=company.id).update(status="connected", business_type="general")
     cashier, manager = make_user("cash@test.com"), make_user("mgr@test.com")
     UserEntity.objects.create(user_id=cashier.id, entity_id=company.id, role="cashier", approved=True)
     UserEntity.objects.create(user_id=manager.id, entity_id=company.id, role="shop_manager", approved=True)

@@ -173,10 +173,12 @@ def shop(db):
     hkd = currency()
     owner = make_user("owner@test.com")
     agree(owner)
-    entity = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="disconnected", currency_id=hkd.id)
+    entity = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="disconnected", currency_id=hkd.id,
+                                   business_type="general")
     UserEntity.objects.create(user_id=owner.id, entity_id=entity.id, role="admin", approved=True)
     rival = make_user("rival@test.com")
-    old = Entity.objects.create(id=uuid.uuid4(), name="OldCo", status="connected", currency_id=hkd.id)
+    old = Entity.objects.create(id=uuid.uuid4(), name="OldCo", status="connected", currency_id=hkd.id,
+                                business_type="general")
     UserEntity.objects.create(user_id=rival.id, entity_id=old.id, role="admin", approved=True)
     return {"owner": owner, "entity": entity, "rival": rival, "old": old, "hkd": hkd}
 
@@ -672,7 +674,7 @@ def test_an_onboarding_connect_keeps_the_company_onboarding_and_goes_back_to_the
 def test_each_persons_callback_connects_their_own_company(shop, xero):
     """The race the state's id fixed: the newest company is never taken for someone else's."""
     alice, bob = shop["owner"], make_user("bob@test.com")
-    mine, theirs = shop["entity"], Entity.objects.create(id=uuid.uuid4(), name="Bob Ltd", status="disconnected",
+    mine, theirs = shop["entity"], Entity.objects.create(id=uuid.uuid4(), name="Bob Ltd", status="disconnected", business_type="general",
                                                          currency_id=shop["hkd"].id)
     UserEntity.objects.create(user_id=bob.id, entity_id=theirs.id, role="admin", approved=True)
     a, b = signed_in(alice), signed_in(bob)
@@ -1059,7 +1061,8 @@ def test_a_disconnected_claimant_never_blocks(shop, xero):
 def test_every_claimant_is_examined_past_the_disconnected_ones(shop, xero):
     """minty-db v0.10's uq_entities_connected_xero_org allows one company holding an organisation,
     but any number of disconnected ones keeping it (2026-11-10): the check walks past them all."""
-    kept = [Entity.objects.create(id=uuid.uuid4(), name=f"Kept {n}", status="disconnected", xero_org_id="t-1")
+    kept = [Entity.objects.create(id=uuid.uuid4(), name=f"Kept {n}", status="disconnected", xero_org_id="t-1",
+                                  business_type="general")
             for n in range(2)]
     live = shop["old"]
     hold(live, shop["rival"])

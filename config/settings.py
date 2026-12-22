@@ -59,6 +59,7 @@ MIGRATION_MODULES = {"minty_db": None}
 # Only for the paths Django owns; the fall-through runs in front of all of it (config/wsgi.py).
 MIDDLEWARE = [
     "minty_shared.django.middleware.RequestLoggingMiddleware",
+    "minty_shared.django.ui_events.ApiErrorEventMiddleware",
     "core.hardening.HardeningMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "hub.links.PreviewMiddleware",
@@ -68,6 +69,8 @@ MIDDLEWARE = [
 MINTY_HTTP_LOGGER = "minty-accounts-api.http"
 #: A secret in a path (an invitation's accept link) never reaches the log line.
 MINTY_LOGGABLE_PATH = "core.hardening.loggable_path"
+#: The ``service`` on this API's api_error / job_error rows in ui_event (minty_shared.django.ui_events).
+MINTY_UI_EVENT_SERVICE = "accounts-api"
 
 # ---- the session (Phase 6: Flask's, moved) ---------------------------------------------------
 # Server-side, in ``django_session``; the cookie carries only the key. Flask's cookie name, so the

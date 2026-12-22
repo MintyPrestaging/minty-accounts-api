@@ -86,7 +86,7 @@ def _entity(name: str, hkd):
     entity = Entity.objects.filter(name=name).first()
     if entity is None:
         entity = Entity.objects.create(id=uuid.uuid4(), name=name, status="disconnected", currency_id=hkd.id,
-                                       country_code="HK")
+                                       country_code="HK", business_type="general")
     return entity
 
 

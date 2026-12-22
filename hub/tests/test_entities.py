@@ -36,6 +36,7 @@ def catalogue(db):
 def company(name, *, status="connected", opened=None, by=None, zone=None, modules=(), catalogue=None, member=None,
             role="admin"):
     entity = Entity.objects.create(id=uuid.uuid4(), name=name, status=status, last_accessed_at=opened,
+                                   business_type=None if status == "onboarding" else "general",
                                    last_accessed_by_user_id=by.id if by else None, timezone=zone)
     for code in modules:
         EntityFunctionMap.objects.create(entity_id=entity.id, entity_function_id=catalogue[code].id, is_enabled=True)

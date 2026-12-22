@@ -43,6 +43,7 @@ from django.db.models import Case, IntegerField, Q, Value, When
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from minty_db.models import EmailOtp, User
+from minty_shared.django.ui_events import record_job_error
 
 from core.flask_json import flask_json
 from hub import invitations, parked, registry
@@ -148,9 +149,10 @@ def request_email_otp(email: str) -> tuple[bool, str | None]:
             EmailOtp.objects.filter(email=email).delete()
             EmailOtp.objects.create(email=email, code_hash=hash_code(code), attempts=0 if prior >= MAX_OTP_ATTEMPTS
                                     else prior, expires_at=datetime.now(UTC) + timedelta(seconds=OTP_EXPIRY_SECONDS))
-            if not _send_code_email(email, code):
-                raise _SendFailed
-    except _SendFailed:
+            _send_code_email(email, code)
+    except _SendFailed as failed:
+        # After the rollback: the job_error row must not go with the code's.
+        record_job_error("email_sign_in_code", failed.__cause__ or failed)
         return False, "I couldn't send your sign-in code just now. Mind trying again in a moment?"
     return True, None
 
@@ -185,7 +187,8 @@ def verify_email_otp(email: str, code: str) -> tuple[User | None, str | None, bo
     return resolve_user_by_email(email), None, False
 
 
-def _send_code_email(email: str, code: str) -> bool:
+def _send_code_email(email: str, code: str) -> None:
+    """Send the code; ``_SendFailed`` (from the mail error, logged) when it could not go."""
     message = EmailMessage(subject="Your Minty sign-in code", from_email=settings.INVITE_FROM, to=[email],
                            body=_code_email_html(code))
     message.content_subtype = "html"
@@ -193,9 +196,8 @@ def _send_code_email(email: str, code: str) -> bool:
         message.send()
     except Exception as exc:  # noqa: BLE001 - the caller rolls back and says so
         logger.error("Failed to send the sign-in code for an address: %s", exc)
-        return False
+        raise _SendFailed from exc
     logger.info("Sign-in code sent")
-    return True
 
 
 def _code_email_html(code: str) -> str:

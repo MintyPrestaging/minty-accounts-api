@@ -28,6 +28,8 @@ from django.db import connection
 from django.utils import timezone
 from minty_db.models import Entity, User, UserToken
 
+from xero.services.failures import XeroAnswered, failed
+
 logger = logging.getLogger("minty-accounts-api")
 
 #: int4 namespace of the advisory lock ("XERO", 0x5845524F): Flask's ``_XERO_LOCK_NAMESPACE``.
@@ -96,11 +98,13 @@ def request_refresh(refresh_token: str) -> dict | None:
         )
     except requests.RequestException as exc:
         logger.error("xero token: refresh failed, Xero unreachable: %s", exc)
+        failed("xero_token_refresh", exc)
         return None
     if response.status_code != 200:
         # Xero's error body names the reason (invalid_grant...), never a token.
         logger.error("xero token: refresh failed with status %s: %s",
                      response.status_code, (response.text or "")[:300])
+        failed("xero_token_refresh", XeroAnswered("the token refresh", response.status_code))
         return None
     bundle = response.json()
     if not bundle.get("access_token"):

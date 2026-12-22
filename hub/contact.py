@@ -32,6 +32,7 @@ from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.core.mail import EmailMessage
 from django.http import HttpRequest, HttpResponse
+from minty_shared.django.ui_events import record_job_error
 from minty_shared.images import sniff_heif
 
 from hub.profile import entity_context
@@ -257,8 +258,9 @@ def my_contact(request: HttpRequest) -> HttpResponse:
         message.attach(name, data, mime)
     try:
         message.send()
-    except Exception:
+    except Exception as exc:
         logger.exception("Contact message from user=%s failed to send", user.id)
+        record_job_error("email_contact", exc, user_id=user.id)
         return refuse(request, f"We couldn't send your message just now. Try again, or email us at {inbox}.", 502)
     logger.info("Contact message sent for user=%s topic=%r app=%s files=%d", user.id, topic, body["app"],
                 len(attachments))

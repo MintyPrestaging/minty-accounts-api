@@ -41,8 +41,10 @@ def shop(db, facts):
     User.objects.filter(id=admin.id).update(first_name="Ada", last_name="Admin")
     admin.refresh_from_db()
     entity = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="disconnected", currency_id=hkd.id,
+                                   business_type="general",
                                    country_code="HK")
     other = Entity.objects.create(id=uuid.uuid4(), name="Other Co", status="disconnected", currency_id=hkd.id,
+                                  business_type="general",
                                   country_code="HK")
     for org in (entity, other):
         UserEntity.objects.create(user_id=admin.id, entity_id=org.id, role="admin", approved=True)

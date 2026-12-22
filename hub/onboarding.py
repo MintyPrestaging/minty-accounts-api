@@ -39,7 +39,7 @@ from hub import invitations
 from hub.company import held_elsewhere_sentence
 from hub.policy import Permission, can_manage_role_assignment_for_entity, has_permission, may_set_up
 from hub.rules import invite_address_error
-from hub.transport import bearer_user_id, cors_origin, terms_refused
+from hub.transport import ALLOWED_HEADERS, bearer_user_id, cors_origin, terms_refused
 from xero.services.disconnect import disconnect_entity_from_xero, disconnect_onboarding_entity
 
 logger = logging.getLogger("minty-accounts-api")
@@ -54,7 +54,7 @@ def _respond(request: HttpRequest, payload, status: int = 200) -> HttpResponse:
     response["Access-Control-Allow-Origin"] = cors_origin(request, (settings.ONBOARDING_WEB_URL,), ("onboarding",))
     response["Vary"] = "Origin"
     response["Access-Control-Allow-Methods"] = METHODS
-    response["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+    response["Access-Control-Allow-Headers"] = ALLOWED_HEADERS
     return response
 
 

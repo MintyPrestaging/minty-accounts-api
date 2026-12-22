@@ -163,7 +163,7 @@ def test_a_preflight_is_204_with_the_hubs_methods(db):
     assert early.status_code == 204
     assert (early["Access-Control-Allow-Origin"], early["Access-Control-Allow-Methods"],
             early["Access-Control-Allow-Headers"]) == ("http://localhost:3020", "GET, POST, PATCH, DELETE, OPTIONS",
-                                                      "Authorization, Content-Type")
+                                                      "Authorization, Content-Type, X-Request-ID, X-Minty-Session")
 
 
 def test_cors_echoes_only_the_front_ends_and_their_sets(settings):

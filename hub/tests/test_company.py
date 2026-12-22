@@ -623,7 +623,8 @@ def test_a_name_need_not_be_unique(shop):
 
 def test_another_customer_s_name_may_be_used(shop):
     stranger = make_user("someone@else.test")
-    elsewhere = Entity.objects.create(id=uuid.uuid4(), name="Elsewhere Ltd", status="disconnected")
+    elsewhere = Entity.objects.create(id=uuid.uuid4(), name="Elsewhere Ltd", status="disconnected",
+                                      business_type="general")
     UserEntity.objects.create(user_id=stranger.id, entity_id=elsewhere.id, role="admin", approved=True)
     theirs = integration(shop["admin"], shop["entity"], {"name": "Elsewhere Ltd"})
     assert theirs.status_code == 200 and theirs.json()["company"]["name"] == "Elsewhere Ltd"

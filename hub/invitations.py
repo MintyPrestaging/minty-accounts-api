@@ -33,6 +33,7 @@ from django.core.mail import EmailMessage
 from django.db import transaction
 from minty_db.models import Entity, Invitation, SubscriptionTransfer, User, UserEntity
 from minty_shared.django.staff import staff_q
+from minty_shared.django.ui_events import record_job_error
 from minty_shared.staff import hides, is_staff, shown_person
 
 from hub.mail_dark import DARK_META, DARK_STYLE
@@ -280,6 +281,7 @@ def send_invitation_email(invitation: Invitation, first_name: str = "", last_nam
         return True
     except Exception as exc:
         logger.error("Failed to send invitation email for invitation %s: %s", invitation.id, exc)
+        record_job_error("email_invitation", exc, entity_id=invitation.entity_id)
         return False
 
 

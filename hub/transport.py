@@ -42,6 +42,7 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from minty_db.models import User
 from minty_shared import logctx, tokens
+from minty_shared.django.ui_events import note_error
 
 from core.flask_json import flask_json
 from core.logged import logged
@@ -49,7 +50,8 @@ from hub import session_store
 
 #: Everything the hub's routes answer between them (a preflight for any other is refused).
 METHODS = "GET, POST, PATCH, DELETE, OPTIONS"
-ALLOWED_HEADERS = "Authorization, Content-Type"
+#: X-Request-ID and X-Minty-Session: the front ends' call id and tab (ui_event, minty-shared v0.39).
+ALLOWED_HEADERS = "Authorization, Content-Type, X-Request-ID, X-Minty-Session"
 HUB_APPS = ("my", "payment-request", "pettycash")
 
 #: A preview-set host: ``https://pr-<slug>-<app>.dailyminty.com`` (Flask's ``_SET_ORIGIN``).
@@ -116,6 +118,7 @@ class HubErrorMiddleware:
         if not request.path.startswith(HUB_PREFIX):
             return None
         logger.exception("hub route %s %s failed", request.method, request.path)
+        note_error(request, exception)  # the api_error row names the class (minty_shared.django.ui_events)
         return refuse(request, HOUSE, 500)
 
 

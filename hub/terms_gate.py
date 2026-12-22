@@ -34,6 +34,8 @@ ALLOWED = frozenset({
     "health", "home", "register", "auth_notices", "email_request_code", "email_verify_code", "email_handoff",
     "logout", "invitation_accept", "entity_list", "legal_current", "invite_terms_status", "terms_status",
     "terms_accept", "invitation_logo",
+    # Usage events (2026-12-22): counted for everyone, the Terms panel's own screen included.
+    "ui_events",
     # Xero's return: its start routes stay gated, so only a flow begun while agreed gets here, and
     # gating it threw away a connect the person had already granted at Xero (Flask did; 2026-11-06).
     "xero_callback",
