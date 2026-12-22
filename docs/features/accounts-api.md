@@ -2,8 +2,8 @@
 
 ## What it does (Phases 1-7, 2026-11-05 to 11-06)
 
-minty-accounts-api stands where Flask stood, at `accounts-api.dailyminty.com` (development:
-`dev-accounts-api.`). Web apps, the other APIs and Xero's callback URL keep calling the same
+minty-accounts-api stands where Flask stood, at `accounts-api.dailyminty.com` (live's development:
+`staging-accounts-api.`, `dev-accounts-api.` until 2026-12-22; prestaging: `dev-accounts-api.`). Web apps, the other APIs and Xero's callback URL keep calling the same
 address. Until Phase 7 it fell through to Flask for every path it did not serve; that
 fall-through is gone (2026-11-06), so a path not below is a 404, and Flask is no longer used.
 
