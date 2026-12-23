@@ -32,3 +32,8 @@ as exact text ("20.00", a read's "0.050015"). A missing or unusable `ai_policy` 
 (owner: grants only); they stay on minty-petty-cash-api's `manage.py ai_policy`.
 
 Tests: `hub/tests/test_ai_grants.py`.
+
+What the AI answered on each read is kept apart from `ai_read` (which stays numbers only): the
+readers write `ai_read_answer` (minty-db v0.40, the user 2026-12-23) - the suggestions, and the
+expense line or bill they became with what was saved - to compare the two. This console does not
+read it yet.
