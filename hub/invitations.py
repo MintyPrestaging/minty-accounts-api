@@ -32,6 +32,9 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
 from minty_db.models import Entity, Invitation, SubscriptionTransfer, User, UserEntity
+from minty_shared.django.staff import staff_q
+from minty_shared.django.ui_events import record_job_error
+from minty_shared.staff import hides, is_staff, shown_person
 
 from hub.mail_dark import DARK_META, DARK_STYLE
 
@@ -69,6 +72,18 @@ def resend_cooldown_remaining(invitation) -> int:
 
 def _expired(invitation: Invitation) -> bool:
     return invitation.expires_at is not None and datetime.now(UTC) > invitation.expires_at
+
+
+#: A customer inviting an address on Minty's own domains (the owner, 2026-12-21): refused the
+#: same way whether or not that person is already in the entity, so the answer never shows a
+#: hidden team member is there.
+TEAM_ADDRESS_REFUSED = "This address can't be invited. Contact Minty Support if you need help."
+
+
+def team_address_refusal(viewer, email: str) -> str | None:
+    """:data:`TEAM_ADDRESS_REFUSED` when a customer ``viewer`` invites one of Minty's team, else None.
+    The team invite anyone, as before."""
+    return TEAM_ADDRESS_REFUSED if hides(viewer, {"email": email}) else None
 
 
 def create_invitation(entity_id, email: str, role: str, invited_by, first_name: str = "",
@@ -185,19 +200,22 @@ def transfer_landing(token: str, user_id) -> tuple[str | None, str | None]:
     return TRANSFER_REQUESTS_LANDING, None
 
 
-def landing_after_accept(entity_id) -> str:
-    """Where an accepted invitation lands: the company's Petty Cash, or - while the company is
-    still onboarding - the company list (owner, 2026-12-08: only the person who started setup
-    finishes it; the invitee waits on the list until the company is live)."""
-    from hub.addresses import company_path
-
-    if Entity.objects.filter(id=entity_id, status="onboarding").exists():
-        return "/entity"
-    return company_path(entity_id, "petty-cash")
+def landing_after_accept() -> str:
+    """Where an accepted invitation lands: the entity list, whatever the company's modules or
+    the person's role (owner, 2026-12-16). Opening the company from there routes on to Petty Cash,
+    Payment Request or Module & Subscription; a company still onboarding stays locked there to all
+    but the person setting it up (owner, 2026-12-08). Transfer invitations land elsewhere
+    (``transfer_landing``)."""
+    return "/entity"
 
 
-def pending_invitations(entity_id) -> list[Invitation]:
-    return list(Invitation.objects.filter(entity_id=entity_id, status="pending").order_by("-created_at"))
+def pending_invitations(entity_id, viewer) -> list[Invitation]:
+    """The company's pending invitations as ``viewer`` may see them: one to a team address is left
+    out for a customer (``minty_shared.staff``; the owner, 2026-12-21)."""
+    rows = Invitation.objects.filter(entity_id=entity_id, status="pending")
+    if not is_staff(viewer):
+        rows = rows.exclude(staff_q(fields=("email",)))
+    return list(rows.order_by("-created_at"))
 
 
 def cancel_invitation(invitation_id) -> tuple[bool, str | None]:
@@ -243,6 +261,10 @@ def send_invitation_email(invitation: Invitation, first_name: str = "", last_nam
         inviter = User.objects.filter(id=invitation.invited_by).first() if invitation.invited_by else None
         inviter_name = (" ".join(p.strip() for p in (inviter.first_name, inviter.last_name) if p and p.strip())
                         if inviter else "") or "A team member"
+        # The reader is the invited address: a customer never sees a team member's name, unless the
+        # inviter is the entity's subscriber (the owner, 2026-12-22).
+        inviter_name, _ = shown_person({"email": invitation.email}, inviter, inviter_name,
+                                       subscriber=entity.subscriber_user_id if entity else None)
         accept_url = f"{settings.ACCOUNTS_API_URL}/invitation/accept/{invitation.token}"
         names = {k: v for k, v in (("fn", first_name or invitation.first_name or ""),
                                    ("ln", last_name or invitation.last_name or "")) if v}
@@ -261,6 +283,7 @@ def send_invitation_email(invitation: Invitation, first_name: str = "", last_nam
         return True
     except Exception as exc:
         logger.error("Failed to send invitation email for invitation %s: %s", invitation.id, exc)
+        record_job_error("email_invitation", exc, entity_id=invitation.entity_id)
         return False
 
 

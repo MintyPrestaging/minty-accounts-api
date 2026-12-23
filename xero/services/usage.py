@@ -23,6 +23,8 @@ from minty_db.models import (
 ACCOUNT_SLOTS = (
     "pettycash_account_id",
     "bank_account_id",
+    # the bank a company cash addition comes from (minty-db v0.35, the user 2026-12-21)
+    "cash_addition_bank_account_id",
     "cash_sale_account_id",
     # the other two sales accounts' codes (minty-db v0.12, owner 2026-11-17)
     "electronic_sale_account_id",

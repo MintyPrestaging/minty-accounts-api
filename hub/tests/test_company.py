@@ -140,9 +140,24 @@ def test_the_subscriber_tag_is_entities_subscriber_not_a_rank_or_the_payer(shop,
     assert tagged() == ["acc@test.com"]
 
 
-def test_a_cashier_may_not_open_the_tab(shop):
+def test_a_cashier_sees_the_members_read_only_and_no_invitations(shop):
+    """The owner, 2026-12-22: a cashier opens the tab - the members, nothing to change, and not the
+    pending invitations (those stay shop manager and up, USER_VIEW_ALL)."""
+    sent = invite(shop["admin"], shop["entity"])
+    assert sent.status_code == 201, sent.json()
     resp = call("get", "/api/me/company/users", shop["cashier"], shop["entity"].id)
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have permission to see this entity's users."})
+    assert resp.status_code == 200, resp.json()
+    page = resp.json()
+    assert {m["email"] for m in page["members"]} == {"admin@test.com", "acc@test.com", "mgr@test.com", "cash@test.com"}
+    assert all(m["can_change_role"] is False and m["can_remove"] is False for m in page["members"])
+    assert (page["invitations"], page["roles"], page["can_invite"]) == ([], [], False)
+    assert [i["email"] for i in users_page(shop["manager"], shop["entity"])["invitations"]] == ["new@test.com"]
+
+
+def test_someone_below_cashier_may_not_open_the_tab(shop):
+    UserEntity.objects.filter(user_id=shop["cashier"].id).update(approved=False)
+    resp = call("get", "/api/me/company/users", shop["cashier"], shop["entity"].id)
+    assert resp.status_code == 403
 
 
 def test_a_role_change_is_the_role_only_and_checked_against_rank(shop):
@@ -499,7 +514,8 @@ def test_no_address_is_made_a_superuser_by_an_invitation(shop):
     """Owner, 2026-11-19: the view-all auto-promotion is removed - an invitation never changes a
     system role, whoever it names (viewall@ joins as the role it was invited with, nothing more)."""
     viewall = make_user("viewall@dailyminty.com", approved=False)
-    assert invite(shop["admin"], shop["entity"], email="viewall@dailyminty.com").status_code == 201
+    lead = member(shop["entity"], "lead@dailyminty.com", "admin")  # a customer can't invite the team
+    assert invite(lead, shop["entity"], email="viewall@dailyminty.com").status_code == 201
     viewall.refresh_from_db()
     assert (str(viewall.system_role), viewall.approved) == ("normal", False)
     entity_id, refusal = invitations.accept_invitation(Invitation.objects.get().token, viewall.id)
@@ -557,6 +573,36 @@ def test_a_connected_company_is_checked_against_xero_and_its_organisation_named(
     assert Entity.objects.get(id=org.id).xero_tenant_name == "Demo Company (HK)"
 
 
+def test_a_company_still_onboarding_is_not_taken_live_by_the_xero_check(shop, monkeypatch):
+    """Only onboarding's finalize takes a company live (2026-12-21: it must have its business type
+    then - minty-db v0.37's ck_entities_business_type_live). Xero's answer leaves it onboarding."""
+    org = shop["entity"]
+    tenant = uuid.uuid4()
+    Entity.objects.filter(id=org.id).update(xero_org_id=tenant, status="onboarding")
+    monkeypatch.setattr(company, "resolve_entity_access_token", lambda entity_id: ("access", None))
+
+    class Answer:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def get(url, headers, timeout):
+        if url == company.CONNECTIONS_URL:
+            return Answer([{"tenantId": str(tenant)}])
+        return Answer({"Organisations": [{"Name": "Demo Company (HK)"}]})
+
+    monkeypatch.setattr(company.requests, "get", get)
+    integration(shop["admin"], org)
+    assert Entity.objects.get(id=org.id).status == "onboarding"
+    monkeypatch.setattr(company.requests, "get", lambda url, headers, timeout: Answer([]))
+    integration(shop["admin"], org)
+    assert Entity.objects.get(id=org.id).status == "onboarding", "nor marked disconnected"
+
+
 def test_an_organisation_with_no_token_needs_a_reconnect(shop, monkeypatch):
     Entity.objects.filter(id=shop["entity"].id).update(xero_org_id=uuid.uuid4(), status="connected")
     monkeypatch.setattr(company, "resolve_entity_access_token", lambda entity_id: None)
@@ -592,7 +638,8 @@ def test_a_name_need_not_be_unique(shop):
 
 def test_another_customer_s_name_may_be_used(shop):
     stranger = make_user("someone@else.test")
-    elsewhere = Entity.objects.create(id=uuid.uuid4(), name="Elsewhere Ltd", status="disconnected")
+    elsewhere = Entity.objects.create(id=uuid.uuid4(), name="Elsewhere Ltd", status="disconnected",
+                                      business_type="general")
     UserEntity.objects.create(user_id=stranger.id, entity_id=elsewhere.id, role="admin", approved=True)
     theirs = integration(shop["admin"], shop["entity"], {"name": "Elsewhere Ltd"})
     assert theirs.status_code == 200 and theirs.json()["company"]["name"] == "Elsewhere Ltd"

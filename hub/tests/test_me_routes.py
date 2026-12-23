@@ -35,7 +35,7 @@ def _qs(query):
 
 
 def acme(member=None, role="admin", approved=True):
-    entity = Entity.objects.create(id=uuid.uuid4(), name="Acme Shop", status="connected")
+    entity = Entity.objects.create(id=uuid.uuid4(), name="Acme Shop", status="connected", business_type="general")
     if member is not None:
         UserEntity.objects.create(user_id=member.id, entity_id=entity.id, role=role, approved=approved)
     return entity

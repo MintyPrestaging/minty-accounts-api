@@ -554,7 +554,7 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
         _login(request, user)
         logger.info("Xero login: user %s accepted invite to entity %s.", user.id, entity_id_accepted)
         flash(request, "Invitation accepted — welcome aboard!", "success")
-        return HttpResponseRedirect(landing_after_accept(entity_id_accepted))
+        return HttpResponseRedirect(landing_after_accept())
 
     _login(request, user)
     # Whatever a pre-sign-in request left queued ("couldn't find that one") would toast beside
@@ -812,8 +812,10 @@ def _reconnect(request: HttpRequest, code, error, entity_id: str, state_initiato
                     return _settings_tab(entity_id)
                 old_org = entity.xero_org_id
                 try:
+                    # still onboarding: only finalize takes it live (with its business type, 2026-12-21)
                     begins_matching = _record(entity, user, grant, tenant_id, curr_conn[0].get("tenantName"),
-                                              facts.year_end, status="connected")
+                                              facts.year_end,
+                                              status=None if entity.status == "onboarding" else "connected")
                 except MirrorFailed:
                     connect.revoke_new_grant(grant.access_token, curr_conn, tenant_id)
                     flash(request, RECONNECT_FAILED, "danger")

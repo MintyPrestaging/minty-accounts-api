@@ -2,8 +2,8 @@
 
 ## What it does (Phases 1-7, 2026-11-05 to 11-06)
 
-minty-accounts-api stands where Flask stood, at `accounts-api.dailyminty.com` (development:
-`dev-accounts-api.`). Web apps, the other APIs and Xero's callback URL keep calling the same
+minty-accounts-api stands where Flask stood, at `accounts-api.dailyminty.com` (live has no development
+host since 2026-12-22; prestaging: `dev-accounts-api.`). Web apps, the other APIs and Xero's callback URL keep calling the same
 address. Until Phase 7 it fell through to Flask for every path it did not serve; that
 fall-through is gone (2026-11-06), so a path not below is a 404, and Flask is no longer used.
 
@@ -15,7 +15,7 @@ fall-through is gone (2026-11-06), so a path not below is a 404, and Flask is no
 | `POST /api/internal/session/touch` | Django (Phase 9, 2026-11-19, `hub/session_store.py`): the other APIs keep a sign-in alive and learn it has ended (410) - sign-out after 60 minutes without activity, authentication.md section 3.3 |
 | `POST /api/handoff/redeem` | Django (gap 4, 2026-11-09, `hub/handoffs.py`): an app's landing swaps its one-time code for its token |
 | `GET /auth/notices`, `GET /legal/current`, `POST /legal/invite-terms-status` | Django (Phase 5A, `hub/public.py`) |
-| `GET /api/me/entities`, `GET/PATCH /api/me/profile`, `GET /api/me/terms`, `POST /api/me/terms/accept`, `POST /api/me/contact` | Django (Phase 5B, `hub/`). Each company row carries `xero_org_name` (2026-11-16, minty-web's Xero badge): `xero_tenant_name` for a `connected` company, else null; and `can_set_up` (owner, 2026-12-08): false on a company still onboarding for anyone but its subscriber (the creator) or a superuser - minty-web draws that row unclickable; on that row `setup_contact` names whom to contact (the user, 2026-12-08): "<name>, <address>" (2026-12-10; the address is their email, else their username), the address alone without a name, else null (one query for the whole list); and `created_at` and `last_viewed_at` (owner, 2026-12-08, minty-web's sort): the company's creation and the CALLER's own last visit (`entity_view`, minty-db v0.26 - written by the module selector on every visit, a setup in progress and a superuser's visit included; null = never), unlike `last_accessed_at`, anyone's; and `can_manage_subscription` (owner, 2026-12-08, minty-web's trial countdown link): whether Manage subscriptions lists the company for the caller - its payer, or an approved admin or accountant of it (subscription-api's `build_payer_subscriptions` rule; a superuser's list is no wider). One query each for the whole list. `GET /api/me/profile`'s `user.email` (user, 2026-12-08) is the account's email or, when it has none, its username if that is an address (`contact_email` in `hub/profile.py`; every account loaded from v2 kept its address only as the username - 90 of 140 locally), so Talk to Minty can offer it and My Profile shows it; saving it there fills `email`. `POST /api/me/contact` (Talk to Minty, `hub/contact.py`) takes a multipart form since `@minty/shared` v0.49 (2026-12-04): the answers plus a `files` part per attachment - at most 5, 10 MB together, JPEG/PNG/WebP/HEIC/HEIF/PDF/XLSX/XLS/CSV/DOCX, each checked by extension AND content, mailed with the type the content shows and a cleaned name (no folders or control characters, 120 characters at most); a refusal is 422 `fields.files`. A urlencoded form (minty-onboarding-api's proxy without files) and the old JSON body still send |
+| `GET /api/me/entities`, `GET/PATCH /api/me/profile`, `GET /api/me/terms`, `POST /api/me/terms/accept`, `POST /api/me/contact` | Django (Phase 5B, `hub/`). Each company row carries `xero_org_name` (2026-11-16, minty-web's Xero badge): `xero_tenant_name` for a `connected` company, else null; and `can_set_up` (owner, 2026-12-08): false on a company still onboarding for anyone but its subscriber (the creator) or a superuser - minty-web draws that row unclickable; on that row `setup_contact` names whom to contact (the user, 2026-12-08): "<name>, <address>" (2026-12-10; the address is their email, else their username), the address alone without a name, else null (one query for the whole list); a team member (owner, 2026-12-21; `authentication.md` 5.1) is "Minty Support" with no address there, and in `last_accessed_by`, to a caller who is not on the team; and `created_at` and `last_viewed_at` (owner, 2026-12-08, minty-web's sort): the company's creation and the CALLER's own last visit (`entity_view`, minty-db v0.26 - written by the module selector on every visit, a setup in progress and a superuser's visit included; null = never), unlike `last_accessed_at`, anyone's; and `can_manage_subscription` (owner, 2026-12-08, minty-web's trial countdown link): whether Manage subscriptions lists the company for the caller - its payer, or an approved admin or accountant of it (subscription-api's `build_payer_subscriptions` rule; a superuser's list is no wider). One query each for the whole list. `GET /api/me/profile`'s `user.email` (user, 2026-12-08) is the account's email or, when it has none, its username if that is an address (`contact_email` in `hub/profile.py`; every account loaded from v2 kept its address only as the username - 90 of 140 locally), so Talk to Minty can offer it and My Profile shows it; saving it there fills `email`. `POST /api/me/contact` (Talk to Minty, `hub/contact.py`) takes a multipart form since `@minty/shared` v0.49 (2026-12-04): the answers plus a `files` part per attachment - at most 5, 10 MB together, JPEG/PNG/WebP/HEIC/HEIF/PDF/XLSX/XLS/CSV/DOCX, each checked by extension AND content, mailed with the type the content shows and a cleaned name (no folders or control characters, 120 characters at most); a refusal is 422 `fields.files`. A urlencoded form (minty-onboarding-api's proxy without files) and the old JSON body still send |
 | `GET /api/me/company/users`, `PATCH/DELETE /api/me/company/users/<id>`, `POST /api/me/company/invitations`, `POST .../invitations/<id>/cancel` and `/resend`, `GET/PATCH /api/me/company/integration` | Django (Phase 5C, `hub/company.py`) |
 | `POST /api/me/company/xero/disconnect`, `POST /api/me/company/xero/release` | Django (Phase 5D, `hub/company.py`, `xero/services/disconnect.py`) |
 | `POST /api/me/entities/<id>/archive`, `POST /api/me/entities/<id>/restore` | Django (2026-11-10, `hub/entities.py`): archived companies, below |
@@ -171,6 +171,13 @@ the copy (`mirror_on_connect`). Onboarding's own Disconnect still clears the org
 `xero_connected` and minty-payment-request-api's token lookup refuse a `disconnected` company;
 minty-web hides Disconnect once it is disconnected.
 
+**A company still onboarding stays onboarding (2026-12-21).** The Entity & Integration page's Xero
+check (`hub/company.py::_sync_connection`) and the Settings reconnect (`xero_oauth.py`'s `_record`)
+never move an `onboarding` company to `connected`/`disconnected`: only onboarding's finalize takes a
+company live, and minty-db v0.37 refuses a live company without a business type. Tests:
+`test_company.py::test_a_company_still_onboarding_is_not_taken_live_by_the_xero_check`,
+`test_xero_oauth.py::test_a_reconnect_leaves_a_company_still_onboarding_onboarding`.
+
 **Safety:**
 - A failed or empty fetch changes nothing.
 - Each half is one transaction under the company's sync lock (`sync.lock`, Flask's key),
@@ -243,7 +250,30 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
 - **Users.** The members, the pending invitations, the roles this person may give, and the
   "Subscriber" tag: `entities.subscriber_user_id` (minty-db v0.9; the creator or whoever it was handed
   to, on a trial too - subscription-api keeps it on the payer once billing is confirmed). It was the
-  payer until 2026-11-13, so a trial company tagged nobody.
+  payer until 2026-11-13, so a trial company tagged nobody. Cashier and up open it (`ENTITY_VIEW`;
+  owner, 2026-12-22 - shop manager and up until then), and so the old `/entity/<co>/settings/users`
+  address: a cashier gets the members read-only - every row's `can_change_role`/`can_remove` false
+  (they hold neither right), no `roles`, `can_invite` false - and `invitations` empty; the pending
+  invitations stay shop manager and up (`USER_VIEW_ALL`, unchanged in `minty_shared.policy`;
+  onboarding's invitation list keeps it).
+- **Minty's team hidden from customers** (owner, 2026-12-21; `docs/features/authentication.md` 5.1).
+  For a caller on neither `@oliveandvinehk.com` nor `@dailyminty.com`, the Users tab leaves out
+  members on those domains (by `email`, `username` or `xero_email`, in SQL) and invitations to those
+  addresses - onboarding's `GET /api/onboarding/invite` too; `PATCH`/`DELETE` of such a member and
+  cancel/resend of such an invitation (both routes, the hub's and onboarding's) answer the same 404
+  as an unknown one. The invitation email names a team inviter "Minty Support" when the invited
+  address is not the team's. Such a caller cannot invite a team address (both invite routes: 400
+  "This address can't be invited. Contact Minty Support if you need help.", the same whether or not
+  that person is already in or invited - before the 409s below, so they reveal nothing). A team
+  admin does not count as the other admin when the customer's last admin would be removed or
+  demoted (409, the last-admin sentence). A team caller sees, invites and manages everyone as before.
+  **The entity's subscriber is never hidden from that entity** (owner, 2026-12-22): a team member who
+  is its `entities.subscriber_user_id` is listed (with the Subscriber tag), acted on by the normal
+  rules (no 404), counted as the other admin, named for real in `last_accessed_by` / `setup_contact`
+  (always the subscriber) and in the invitation email they send - each row judged by its own
+  entity's subscriber, loaded with the rows. Once they stop being subscriber they are hidden again.
+  Invitations to team addresses stay hidden and refused (the subscriber is already a member). The
+  rule applies to cashiers too.
 - **Invitations** (`hub/invitations.py`, Flask's invite service).
   - The address follows the invitations' email rule and both names are needed; the role is one of
     the four assignable roles.
@@ -527,7 +557,7 @@ pointing at nothing.
 
   The other routes:
   - `PATCH` `{account_id, xero_account_id | null}`: one pick, saved at once. A bank only to a bank, else
-    the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`).
+    the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`), nor petty cash and the bank cash is added from (`SAME_ADDITION_BANK`, 2026-12-21; `cash_addition_bank_account_id` may be the deposit bank, and the check holds with it as a third account).
     Several accounts may pick one Xero account (the owner, 2026-12-09); a Xero BANK account another
     account picked is refused (409 `matching.BANK_TAKEN`).
   - **One Xero account, one row, never split (the owner, 2026-12-10).** Accounts sharing a stored Xero
@@ -733,6 +763,10 @@ contacts step and its Try again that also refused one were removed by the user, 
     (`relink_contact`, `merged_in_xero`).
   - This runs before the list's new contacts are added, so the kept contact is never a second row
     first.
+  - The missing list is made once, outside the sync lock. A row merged before its turn (by an earlier
+    relink in the run, or by another sync of the company) is skipped with no Xero call, and a relink
+    refused as gone (`NOT_FOUND`, 404) is logged at INFO as already followed - not the "not following
+    Xero's merge" WARNING of the 2026-12-16 logs (2026-12-22).
 - **A linked contact takes Xero's name at the link** (the user, 2026-11-27; it kept its Minty name until
   the next sync silently renamed it): matching's `_link_supplier`, the sync's link by name and
   `relink_contact` go through `sync.take_xero_name`, which renames it and relabels its bills
@@ -766,3 +800,10 @@ contacts step and its Try again that also refused one were removed by the user, 
   (the owner, 2026-12-09); a Xero BANK account another active account holds: 409 `{error}` - choose a
   different one (`matching.BANK_TAKEN`). `matching.GONE_FROM_XERO` is the doc's sentence.
 - Tests: `hub/tests/test_company_merge.py`, `hub/tests/test_xero_matching.py` (A3), `xero/tests/test_sync.py`.
+
+## Usage and error tracking (2026-12-22)
+
+`POST /api/v1/ui-events` takes the front ends' page events and errors into `ui_event`, and this
+service writes its own `api_error` and `job_error` rows (`xero_sync`, `xero_token_refresh`,
+`email_sign_in_code`, `email_invitation`, `email_contact`, `ui_event_prune`) and prunes the table.
+The whole design: [ui-events.md](ui-events.md). Tests: `hub/tests/test_ui_events.py`.

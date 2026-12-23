@@ -20,6 +20,7 @@ from hub import (
     redirects,
     session_store,
     terms,
+    ui_events,
     xero_matching,
     xero_oauth,
 )
@@ -33,6 +34,7 @@ def health(request):
 
 urlpatterns = [
     path("health", health, name="health"),
+    path("api/v1/ui-events", ui_events.ui_events, name="ui_events"),
     # Phase 2 (2026-11-05): Flask's path, moved. The other backends call it at the same address.
     path("api/internal/xero/token", internal_xero_access_token, name="internal_xero_access_token"),
     # Phase 3 (2026-11-06): the one Xero account/contact sync, new (Flask's ran in each caller).

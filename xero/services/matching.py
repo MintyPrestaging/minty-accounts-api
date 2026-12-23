@@ -142,6 +142,12 @@ SAME_BANK = (
     "Petty cash and the bank you deposit into can't be the same Xero account. "
     "Choose a different one for each."
 )
+#: The bank a company cash addition comes from (2026-12-21, the user): may be the deposit bank, never
+#: the float.
+SAME_ADDITION_BANK = (
+    "Petty cash and the bank you add cash from can't be the same Xero account. "
+    "Choose a different one for each."
+)
 
 
 class Refused(Exception):
@@ -693,11 +699,18 @@ def _pending_entity(entity_id) -> Entity:
     return entity
 
 
-def _cash_and_bank(entity_id) -> set:
-    """Daily closing's petty cash and bank accounts (the pair that must stay two accounts)."""
+def _cash_and_banks(entity_id) -> tuple[set, dict]:
+    """Daily closing's petty cash account and the banks it can't share a Xero account with: the
+    deposit bank and (2026-12-21) the bank cash is added from - those two may be one - each with its
+    refusal."""
     row = EntityPettycashSettings.objects.filter(entity_id=entity_id).values(
-        "pettycash_account_id", "bank_account_id").first()
-    return {v for v in (row or {}).values() if v}
+        "pettycash_account_id", "bank_account_id", "cash_addition_bank_account_id").first() or {}
+    petty = {row["pettycash_account_id"]} - {None}
+    banks: dict = {}
+    for column, refusal in (("cash_addition_bank_account_id", SAME_ADDITION_BANK), ("bank_account_id", SAME_BANK)):
+        if row.get(column) and row[column] not in petty:
+            banks[row[column]] = refusal  # the deposit bank's sentence when it is both
+    return petty, banks
 
 
 #: Daily closing's contacts, in the Settings card's order, by the key the web names each one with.
@@ -722,10 +735,14 @@ def pettycash_contacts_missing(entity_id) -> list[str]:
             if not row[column] and not (key == "cash_sale" and banks_all)]
 
 
-def _shares_cash_and_bank(entity_id, drafts: dict) -> bool:
-    pair = _cash_and_bank(entity_id)
-    picked = [drafts[a].xero_account_id for a in pair if a in drafts]
-    return len(pair) == 2 and len(picked) == 2 and picked[0] == picked[1]
+def _shares_cash_and_bank(entity_id, drafts: dict) -> str | None:
+    """The refusal when petty cash and one of its banks are picked onto one Xero account, else None."""
+    petty, banks = _cash_and_banks(entity_id)
+    float_picks = {drafts[a].xero_account_id for a in petty if a in drafts}
+    for bank, refusal in banks.items():
+        if bank in drafts and drafts[bank].xero_account_id in float_picks:
+            return refusal
+    return None
 
 
 def pick(entity_id, account_id, xero_account_id, user_id) -> dict:
@@ -745,10 +762,15 @@ def pick(entity_id, account_id, xero_account_id, user_id) -> dict:
                                               xero_org_id=str(entity.xero_org_id), status="ACTIVE").first()
             if copy is None or not _fits(_minty_type(account), copy):
                 raise Refused(WRONG_KIND, 400)
-            pair = _cash_and_bank(entity_id)
-            if pair & ids and AccountMatchDraft.objects.filter(
-                    account_id__in=pair - ids, xero_account_id=copy.id).exists():
-                raise Refused(SAME_BANK, 400)
+            petty, banks = _cash_and_banks(entity_id)
+            # (the other account, the refusal) this pick may not share the Xero account with
+            if petty & ids:
+                clashes = [(bank, refusal) for bank, refusal in banks.items() if bank not in ids]
+            else:
+                clashes = [(p, refusal) for bank, refusal in banks.items() if bank in ids for p in petty - ids]
+            for other_id, refusal in clashes:
+                if AccountMatchDraft.objects.filter(account_id=other_id, xero_account_id=copy.id).exists():
+                    raise Refused(refusal, 400)
             other = (AccountMatchDraft.objects.filter(entity_id=entity_id, xero_account_id=copy.id)
                      .exclude(account_id__in=ids).first() if _bank(copy) else None)
             if other is not None:
@@ -883,8 +905,9 @@ def finish(entity_id, user_id) -> dict:
         unmatched = [a for a in accounts if a.id not in drafts]
         if unmatched:
             raise Refused(UNMATCHED.format(n=len(unmatched)))
-        if _shares_cash_and_bank(entity_id, drafts):
-            raise Refused(SAME_BANK)
+        shared = _shares_cash_and_bank(entity_id, drafts)
+        if shared:
+            raise Refused(shared)
         copies = {c.id: c for c in XeroAccount.objects.filter(
             entity_id=entity_id, xero_org_id=str(entity.xero_org_id), status="ACTIVE",
             id__in=[d.xero_account_id for d in drafts.values()])}

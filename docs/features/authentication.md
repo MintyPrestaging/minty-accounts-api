@@ -83,8 +83,8 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    **Single use (2026-11-06):** verify parks the hand-off as a pending `django_session` row
    (5 minutes) and the URL carries its key, signed (`HANDOFF_SALT`); the landing deletes the row
    and signs in only when the delete removed it, so a replay, a copied link or a second tab signs
-   nobody in. An invitation is accepted first and lands on that company's address - or, while the
-   company is still onboarding, on the company list (section 2.3); otherwise the
+   nobody in. An invitation is accepted first and lands on the company list (section 2.3;
+   owner, 2026-12-16); otherwise the
    parked `next` (checked again), else `/index` - the company list - for everyone, a superadmin
    included.
 
@@ -138,7 +138,11 @@ a used or expired link says so there, and someone else signed in is signed out f
 warning (§2.4). The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
-approves the person and marks the invitation accepted. **An invitation sent with a
+approves the person and marks the invitation accepted. **Every accepted invitation lands on the
+entity list (`invitations.landing_after_accept`, both sign-ins; owner, 2026-12-16)**, whatever the
+company's modules or the person's role - never the company's Petty Cash or Module & Subscription
+first. The list holds the company at once (it reads `GET /api/me/entities` fresh on arrival), and
+its card routes on to Petty Cash, Payment Request or Module & Subscription. **An invitation sent with a
 subscription transfer (invite + transfer, the owner 2026-12-12; minty-db v0.32
 `subscription_transfer.invitation_id`):**
 - minty-subscription-api asks `/api/onboarding/invite` for an admin invitation with
@@ -153,7 +157,7 @@ subscription transfer (invite + transfer, the owner 2026-12-12; minty-db v0.32
 
 **Into a company still onboarding (owner,
 2026-12-08): only the person who started the setup finishes it.** The invitee lands on the company
-list (`invitations.landing_after_accept`, both sign-ins), not in the company. Its row there is not
+list like every invitee, and stays out of the company. Its row there is not
 a link (`can_set_up: false`), and every way into the wizard refuses them:
 - The hand-offs (`/entity/<co>/modules`, `/handoff/petty-cash-web`) send anyone but the company's
   subscriber (`entities.subscriber_user_id`, the creator from creation) or a superuser to the list,
@@ -500,6 +504,40 @@ minty-db; change them together.
   it (Flask asked only `ENTITY_CREATE`); choosing onboarding modules needs an **approved** member.
 - Flask's superuser routes (`/minty/api/users/*`) were not moved: nothing called them.
 
+### 5.1 Minty's team is invisible to customers (owner, 2026-12-21; every Minty app)
+
+A person whose `email`, `username` or `xero_email` is on `@oliveandvinehk.com` or
+`@dailyminty.com` (that exact domain, case ignored - `mail.dailyminty.com` does not count) is one
+of Minty's team. A **customer** (a viewer on neither domain) never sees them: they are left out of
+every member list and picker, a pending invitation to a team address is left out of every
+invitation list, acting on one by id (change a role, remove, cancel or resend their invitation,
+hand them the subscription) gets exactly the answer someone who does not exist gets (404 here;
+subscription-api's handover refuses a non-member with 422, so a team member gets that 422),
+a customer cannot invite a team address at all (400 "This address can't be invited. Contact
+Minty Support if you need help." - the same answer whether or not they are already in, so it
+reveals nothing; subscription-api's "Invite someone new" too), a team admin is not the customer's
+"other admin" (the last customer admin can't be removed or demoted while only the team's admins
+would remain), and wherever a
+record names one of them (last accessed by, submitted/published by, audit rows, the subscriber, the
+inviter in an invitation email to a customer address) the customer gets **"Minty Support"** and no
+email. Team viewers see everything as before. Nothing stored changes - only what is sent to a
+customer. The viewer is always the server's own user row for the request, never client input.
+**The one exception (owner, 2026-12-22): the entity's subscriber.** A team member who is an
+entity's subscriber (`entities.subscriber_user_id`) is shown to that entity's customers like anyone
+else, everywhere: listed, acted on by the normal rules, named for real, counted as an admin. Once
+they stop being its subscriber they are hidden again. Invitations to team addresses stay hidden and
+refused. The rule holds for every customer role, the cashiers who see the Users tab's members since
+2026-12-22 included.
+One implementation for every backend (accounts, subscription, petty cash, payment request,
+onboarding): `minty_shared.staff` (`is_staff`, `hides`, `shown_person`, `SUPPORT_LABEL`) and, for
+lists filtered in SQL, `minty_shared.django.staff.staff_q` (minty-shared-py v0.37); the subscriber
+exception is `subscriber=` on `hides` / `shown_person` and `hidden_q` (staff_q less the subscriber;
+v0.40). Here:
+`GET /api/me/company/users`, `PATCH/DELETE /api/me/company/users/<id>`, the Users tab's and
+onboarding's invitation list, cancel and resend, `GET /api/me/entities`' `last_accessed_by` and
+`setup_contact`, the invitation email, inviting (both invite routes, `invitations.team_address_refusal`)
+and the last-admin check (`_not_last_admin`) (`hub/tests/test_staff_hidden.py`).
+
 ## 6. Hand-off tokens — how the other apps know who you are
 
 This service mints two kinds of HS256 JWT over the **shared `SECRET_KEY`** (the same value on this
@@ -562,7 +600,7 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
 
 A branch's previews are one SET of hosts, `https://pr-<branch>-<app>.dailyminty.com` for `my`,
 `payment-request`, `onboarding`, `pettycash` (and `www`), kept complete by the `.github` repo's
-`vercel-preview-set.yml` (minty-infra `CUTOVER.md` section 6). Where **`PREVIEW_ORIGIN_REGEX`** is
+`vercel-preview-set.yml` (the `.github` repo). Where **`PREVIEW_ORIGIN_REGEX`** is
 set, this service hands a person back into the set they came from instead of the configured front
 ends (`hub/links.py`):
 
@@ -689,7 +727,7 @@ idle limit, the sid-bound key, the session touch, the hub door ending with the s
 nonce, sign-in and invitations with Xero, connect and reconnect), `hub/tests/test_redirects.py`
 (the settings tabs, report history, share links, the old addresses),
 `hub/tests/test_public_and_transport.py` (the public routes and the hub's door),
-`hub/tests/test_me_routes.py`, `hub/tests/test_company.py`,
+`hub/tests/test_me_routes.py`, `hub/tests/test_company.py`, `hub/tests/test_staff_hidden.py` (the team hidden from customers, 5.1),
 `hub/tests/test_xero_disconnect_and_onboarding.py` and `xero/tests/test_internal_token.py` (the
 token service and its assertion). There is no route-walking check that every state-changing
 route asks a permission (Flask's `tests/test_user_permission_matrix_coverage.py`). The sign-in

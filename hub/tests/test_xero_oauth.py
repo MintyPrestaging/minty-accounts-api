@@ -173,10 +173,12 @@ def shop(db):
     hkd = currency()
     owner = make_user("owner@test.com")
     agree(owner)
-    entity = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="disconnected", currency_id=hkd.id)
+    entity = Entity.objects.create(id=uuid.uuid4(), name="Olive & Vine", status="disconnected", currency_id=hkd.id,
+                                   business_type="general")
     UserEntity.objects.create(user_id=owner.id, entity_id=entity.id, role="admin", approved=True)
     rival = make_user("rival@test.com")
-    old = Entity.objects.create(id=uuid.uuid4(), name="OldCo", status="connected", currency_id=hkd.id)
+    old = Entity.objects.create(id=uuid.uuid4(), name="OldCo", status="connected", currency_id=hkd.id,
+                                business_type="general")
     UserEntity.objects.create(user_id=rival.id, entity_id=old.id, role="admin", approved=True)
     return {"owner": owner, "entity": entity, "rival": rival, "old": old, "hkd": hkd}
 
@@ -579,12 +581,25 @@ def test_an_invitee_with_no_account_is_asked_first_and_joins_only_after_the_tick
         ("privacy", "signup_xero"), ("terms", "signup_xero")]
     landing = urlsplit(made.json()["redirect_url"])
     resp = client.get(f"{landing.path}?{landing.query}")
+    assert resp["Location"] == "/entity"  # owner, 2026-12-16: every accepted invitation
     assert UserEntity.objects.filter(user_id=person.id, entity_id=entity.id, role="cashier").exists()
     assert client.session["user_id"] == str(person.id), resp["Location"]
 
 
+def test_an_existing_person_invited_into_a_live_company_lands_on_the_list(shop, xero):
+    """Owner, 2026-12-16: the entity list, whatever the company's modules - never its Petty Cash."""
+    invitation(shop["old"], "invitee@test.com")
+    person = make_user("invitee@test.com")
+    xero.email = "invitee@test.com"
+    client = Client()
+    resp = callback(client, state_of(client.get("/xero_auth", {"invite": "inv-1"})))
+    assert resp["Location"] == "/entity" and "Invitation accepted" in said(client)
+    assert UserEntity.objects.filter(user_id=person.id, entity_id=shop["old"].id, approved=True).exists()
+
+
 def test_an_existing_person_invited_into_a_company_still_onboarding_lands_on_the_list(shop, xero):
-    """Owner, 2026-12-08: only the creator finishes setup; an invitee lands on the company list."""
+    """Owner, 2026-12-08: only the creator finishes setup; like every invitee (2026-12-16) they land
+    on the list."""
     Entity.objects.filter(id=shop["entity"].id).update(status="onboarding")
     invitation(shop["entity"], "invitee@test.com")
     make_user("invitee@test.com")
@@ -659,7 +674,7 @@ def test_an_onboarding_connect_keeps_the_company_onboarding_and_goes_back_to_the
 def test_each_persons_callback_connects_their_own_company(shop, xero):
     """The race the state's id fixed: the newest company is never taken for someone else's."""
     alice, bob = shop["owner"], make_user("bob@test.com")
-    mine, theirs = shop["entity"], Entity.objects.create(id=uuid.uuid4(), name="Bob Ltd", status="disconnected",
+    mine, theirs = shop["entity"], Entity.objects.create(id=uuid.uuid4(), name="Bob Ltd", status="disconnected", business_type="general",
                                                          currency_id=shop["hkd"].id)
     UserEntity.objects.create(user_id=bob.id, entity_id=theirs.id, role="admin", approved=True)
     a, b = signed_in(alice), signed_in(bob)
@@ -1046,7 +1061,8 @@ def test_a_disconnected_claimant_never_blocks(shop, xero):
 def test_every_claimant_is_examined_past_the_disconnected_ones(shop, xero):
     """minty-db v0.10's uq_entities_connected_xero_org allows one company holding an organisation,
     but any number of disconnected ones keeping it (2026-11-10): the check walks past them all."""
-    kept = [Entity.objects.create(id=uuid.uuid4(), name=f"Kept {n}", status="disconnected", xero_org_id="t-1")
+    kept = [Entity.objects.create(id=uuid.uuid4(), name=f"Kept {n}", status="disconnected", xero_org_id="t-1",
+                                  business_type="general")
             for n in range(2)]
     live = shop["old"]
     hold(live, shop["rival"])
@@ -1113,6 +1129,18 @@ def test_a_reconnect_reconnects_and_drains_an_earlier_refusal(shop, xero):
     assert flashes(client) == [("success", "Reconnected to Xero! I'm pulling in your accounts and contacts now.")]
     assert xero.syncs == [(entity.id, xero.grant_token, "t-1", "Entity Reconnect")]
     assert UserToken.objects.get(user_id=owner.id).access_token == xero.grant_token
+
+
+def test_a_reconnect_leaves_a_company_still_onboarding_onboarding(shop, xero):
+    """Only onboarding's finalize takes a company live (2026-12-21: with its business type - minty-db
+    v0.37's ck_entities_business_type_live). A reconnect records the organisation only."""
+    entity = shop["entity"]
+    Entity.objects.filter(id=entity.id).update(status="onboarding")
+    xero.tokens[str(entity.id)] = "GRANT"
+    client = signed_in(shop["owner"])
+    callback(client, reconnect_flow(client, entity))
+    org = fresh(entity)
+    assert (org.xero_org_id, org.status) == ("t-1", "onboarding")
 
 
 def test_the_status_sync_after_a_reconnect_reads_xeros_connections(shop, xero):

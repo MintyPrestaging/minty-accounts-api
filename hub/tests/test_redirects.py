@@ -37,10 +37,13 @@ def test_the_hub_tabs_hand_over_with_what_was_flashed_and_a_refused_connect(shop
     assert claims(query)["entity_id"] == str(shop["entity"].id)
 
 
-def test_a_cashier_may_not_open_the_users_tab_and_a_stranger_no_tab(shop):
+def test_a_cashier_opens_the_users_tab_and_a_stranger_no_tab(shop):
+    """The owner, 2026-12-22: a cashier sees the Users tab's members (read-only), as the page allows."""
     cashier = make_user("cash@test.com")
     UserEntity.objects.create(user_id=cashier.id, entity_id=shop["entity"].id, role="cashier", approved=True)
-    assert login(Client(), cashier).get(f"{co(shop)}/settings/users")["Location"] == "/entity"
+    query = landing(login(Client(), cashier).get(f"{co(shop)}/settings/users"), HUB)
+    assert urlsplit(query["next"][0]).path == f"{co(shop)}/settings/users"
+    assert login(Client(), shop["stranger"]).get(f"{co(shop)}/settings/users")["Location"] == "/entity"
     assert login(Client(), shop["stranger"]).get(f"{co(shop)}/settings/integration")["Location"] == "/entity"
     assert login(Client(), shop["stranger"]).get(f"{co(shop)}/settings/general")["Location"] == "/entity"
 

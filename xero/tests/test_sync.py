@@ -6,6 +6,7 @@ restated against real rows; Xero stubbed at ``requests.get``. Postgres only (the
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -458,7 +459,9 @@ def test_an_account_xero_replaced_under_the_same_code_takes_over_its_settings(co
     xero.accounts = [acct("old-bank", "1011", "Bank 1", "BANK"), acct("bank-2", "1012", "Bank 2", "BANK")]
     _run(company)
     old = _accounts(company)["old-bank"]
-    _petty_settings(company, old)
+    settings = _petty_settings(company, old)
+    # the bank cash is added from (2026-12-21) moves with its account too
+    type(settings).objects.filter(entity_id=company.id).update(cash_addition_bank_account_id=old.id)
     xero.accounts = [acct("new-bank", "1011", "Bank 1", "BANK"), acct("bank-2", "1012", "Bank 2", "BANK")]
 
     _run(company)
@@ -470,6 +473,7 @@ def test_an_account_xero_replaced_under_the_same_code_takes_over_its_settings(co
 
     saved = EntityPettycashSettings.objects.get(entity_id=company.id)
     assert (saved.pettycash_account_id, saved.discrepancy_bank_account_id) == (new.id, new.id)
+    assert saved.cash_addition_bank_account_id == new.id
 
 
 def test_a_setting_left_on_an_earlier_replaced_account_is_moved_by_the_next_sync(company, xero):
@@ -703,6 +707,65 @@ def test_a_contact_xero_merged_is_followed_at_the_next_sync(company, xero):
     archived.refresh_from_db()
     assert (archived.xero_contact_id, archived.record_status) == ("c-old", "active")
     assert sorted(a for a, _ in xero.asked if a.startswith("c-")) == ["c-abc-old", "c-gone", "c-old"]
+
+
+def test_a_contact_merged_while_the_run_goes_is_skipped_quietly_and_not_asked_for(company, xero, monkeypatch,
+                                                                                   caplog):
+    """2026-12-22 (logs of 12-16): the list of contacts gone from Xero is made once; one merged before
+    its turn (by an earlier relink, or by another sync that held the lock) is skipped - no Xero call,
+    no "not following Xero's merge" warning."""
+    kept = XeroContactSync.objects.create(entity_id=company.id, name="Kee Wah", xero_contact_id="c-kept",
+                                          xero_org_id=TENANT)
+    first = XeroContactSync.objects.create(entity_id=company.id, name="A Kee Wah", xero_contact_id="c-a",
+                                           xero_org_id=TENANT)
+    second = XeroContactSync.objects.create(entity_id=company.id, name="B Kee Wah", xero_contact_id="c-b",
+                                            xero_org_id=TENANT)
+    xero.accounts = [acct("a-1", "429", "General")]
+    xero.contact_pages = [[{"ContactID": "c-kept", "Name": "Kee Wah"}]]
+    xero.by_id = {"c-a": {"ContactID": "c-a", "ContactStatus": "ARCHIVED", "MergedToContactID": "c-kept"},
+                  "c-b": {"ContactID": "c-b", "ContactStatus": "ARCHIVED", "MergedToContactID": "c-kept"}}
+    asked_for = sync.contact_by_id
+
+    def and_another_sync_merges_the_second(access_token, org, guid):
+        if guid == "c-a":
+            XeroContactSync.objects.filter(id=second.id).update(record_status="archived", merged_into_id=kept.id)
+        return asked_for(access_token, org, guid)
+
+    monkeypatch.setattr(sync, "contact_by_id", and_another_sync_merges_the_second)
+
+    with caplog.at_level(logging.INFO, logger="minty-accounts-api"):
+        result = _run(company)
+
+    assert result["contacts"]["followed_merges"] == 1
+    assert XeroContactSync.objects.get(id=first.id).merged_into_id == kept.id
+    assert "c-b" not in [a for a, _ in xero.asked]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "Xero's merge" in r.getMessage()]
+
+
+def test_a_relink_refused_as_gone_is_already_followed_not_a_warning(company, xero, monkeypatch, caplog):
+    """The narrow window after the check: the relink finds the row merged (``NOT_FOUND``) - logged at
+    INFO, not counted. Any other refusal stays a warning."""
+    from xero.services import merge
+
+    XeroContactSync.objects.create(entity_id=company.id, name="Kee Wah", xero_contact_id="c-kept",
+                                   xero_org_id=TENANT)
+    XeroContactSync.objects.create(entity_id=company.id, name="A Kee Wah", xero_contact_id="c-a",
+                                   xero_org_id=TENANT)
+    xero.accounts = [acct("a-1", "429", "General")]
+    xero.contact_pages = [[{"ContactID": "c-kept", "Name": "Kee Wah"}]]
+    xero.by_id = {"c-a": {"ContactID": "c-a", "ContactStatus": "ARCHIVED", "MergedToContactID": "c-kept"}}
+
+    def gone(*_args, **_kwargs):
+        raise merge.Refused(merge.NOT_FOUND.format(kind="contact"), 404)
+
+    monkeypatch.setattr(merge, "relink_contact", gone)
+
+    with caplog.at_level(logging.INFO, logger="minty-accounts-api"):
+        result = _run(company)
+
+    assert result["contacts"]["followed_merges"] == 0
+    lines = [r for r in caplog.records if "Xero's merge" in r.getMessage()]
+    assert [r.levelno for r in lines] == [logging.INFO]
 
 
 def test_following_xero_merges_asks_at_most_so_many_contacts_a_run(company, xero, monkeypatch):

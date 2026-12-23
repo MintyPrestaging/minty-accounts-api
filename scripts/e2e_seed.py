@@ -86,7 +86,7 @@ def _entity(name: str, hkd):
     entity = Entity.objects.filter(name=name).first()
     if entity is None:
         entity = Entity.objects.create(id=uuid.uuid4(), name=name, status="disconnected", currency_id=hkd.id,
-                                       country_code="HK")
+                                       country_code="HK", business_type="general")
     return entity
 
 
@@ -172,6 +172,7 @@ def _xero_placeholders(entity, user) -> None:
 
     settings.pettycash_account_id = account("E2E Petty Cash 090", "BANK").id
     settings.bank_account_id = account("E2E Bank 091", "BANK").id
+    settings.cash_addition_bank_account_id = settings.bank_account_id  # onboarding's default (2026-12-21)
     settings.cash_sale_account_id = account("E2E Cash Sales 200", "REVENUE").id
     settings.discrepancy_bank_account_id = account("E2E Discrepancy Bank 092", "BANK").id
     settings.discrepancy_account_id = account("E2E Cash Discrepancy 499", "EXPENSE").id

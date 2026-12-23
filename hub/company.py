@@ -6,7 +6,8 @@ Every route is the hub's door (``guard``) plus ``?entity=`` (the person must see
 ``entity_context``) and the permission it asks for (403 with Flask's sentence).
 
 - ``GET /api/me/company/users``: approved members, pending invitations, the roles this person may
-  give, who pays (minty-subscription-api; not knowing reads as nobody, for display only).
+  give, who pays (minty-subscription-api; not knowing reads as nobody, for display only). A cashier
+  opens it read-only (the owner, 2026-12-22): the members, without the invitations (USER_VIEW_ALL).
 - ``POST /api/me/company/invitations`` and ``.../<id>/cancel`` / ``/resend``: invitations
   (``hub/invitations.py``), never for a role above the person's own.
 - ``PATCH`` / ``DELETE /api/me/company/users/<id>``: a role change or a removal, after Flask's
@@ -34,6 +35,8 @@ from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from minty_db.models import CountryInfo, CurrencyInfo, Entity, Invitation, User, UserEntity
+from minty_shared.django.staff import hidden_q
+from minty_shared.staff import hides, is_staff
 
 from core import subscription_client
 from hub import invitations
@@ -120,9 +123,14 @@ def _users_page(user: User, entity_id: str) -> dict:
     org = Entity.objects.get(id=entity_id)
     rows = (UserEntity.objects.filter(entity_id=entity_id, approved=True).select_related("user")
             .order_by("user__first_name", "user__last_name", "user__email"))
+    # A customer never sees Minty's team (the owner, 2026-12-21) - except the entity's subscriber (2026-12-22).
+    if not is_staff(user):
+        rows = rows.exclude(hidden_q("user__", subscriber=org.subscriber_user_id))
     # The tag is entities.subscriber_user_id (minty-db v0.9): the creator or whoever it was handed to,
     # on a trial too; subscription-api keeps it on the payer once billing is confirmed.
     subscriber = str(org.subscriber_user_id) if org.subscriber_user_id else None
+    # A cashier sees the members, not the pending invitations (the owner, 2026-12-22).
+    sees_invitations = has_permission(user, Permission.USER_VIEW_ALL, entity_id)
     can_assign = has_permission(user, Permission.USER_ROLE_ASSIGN, entity_id)
     can_delete = has_permission(user, Permission.USER_ROLE_DELETE, entity_id)
     can_invite = has_permission(user, Permission.USER_INVITE, entity_id)
@@ -152,7 +160,8 @@ def _users_page(user: User, entity_id: str) -> dict:
         "company": {"id": str(org.id), "name": org.name},
         "modules": sorted(_modules([org.id]).get(str(org.id), set())),
         "members": [member(row) for row in rows],
-        "invitations": [invitation(inv) for inv in invitations.pending_invitations(entity_id)],
+        "invitations": [invitation(inv) for inv in invitations.pending_invitations(entity_id, user)]
+        if sees_invitations else [],
         "roles": [{"value": r, "label": role_label(r)} for r in ASSIGNABLE
                   if can_manage_role_assignment_for_entity(user, r, entity_id)],
         "can_invite": can_invite,
@@ -160,7 +169,8 @@ def _users_page(user: User, entity_id: str) -> dict:
 
 
 def company_users(request: HttpRequest) -> HttpResponse:
-    early, user, entity_id = _open(request, Permission.USER_VIEW_ALL,
+    # Cashier and up (ENTITY_VIEW): the members read-only; the invitations need USER_VIEW_ALL (_users_page).
+    early, user, entity_id = _open(request, Permission.ENTITY_VIEW,
                                    "You don't have permission to see this entity's users.")
     if early is not None:
         return early
@@ -180,6 +190,8 @@ def company_invite(request: HttpRequest) -> HttpResponse:
     problem = invite_address_error(email) if email else "I need an email address to send the invitation to."
     if problem:
         return refuse(request, problem, 400)
+    if refusal := invitations.team_address_refusal(user, email):
+        return refuse(request, refusal, 400)
     if role not in ASSIGNABLE:
         return refuse(request, "Pick one of the roles offered.", 400)
     if not first_name or not last_name:
@@ -202,7 +214,7 @@ def company_invite(request: HttpRequest) -> HttpResponse:
 
 def _invitation_to_manage(request, user, entity_id, invitation_id, verb: str):
     inv = Invitation.objects.filter(id=invitation_id).first() if _uuid(invitation_id) else None
-    if inv is None or str(inv.entity_id) != entity_id:
+    if inv is None or str(inv.entity_id) != entity_id or hides(user, {"email": inv.email}):
         return refuse(request, "Hmm, I couldn't find that invitation.", 404), None
     if not can_manage_role_assignment_for_entity(user, str(inv.role or ""), entity_id):
         return refuse(request, f"I can't let you {verb} an invitation for a role at or above your own.", 403), None
@@ -293,11 +305,17 @@ def _not_pending_subscriber(member_id: str, entity_id: str) -> None:
 
 
 def _not_last_admin(role: str, member_id: str, entity_id: str, action: str) -> None:
-    """Never the company's only admin (approved, on a live account)."""
+    """Never the company's only admin (approved, on a live account). A customer's company always
+    keeps an admin of its own: one of Minty's team does not count as another admin when a customer
+    is the one leaving or stepping down (the owner, 2026-12-21) - unless they are the entity's
+    subscriber, who counts like anyone else (2026-12-22)."""
     if not role_at_least(role, Role.ADMIN.value):
         return
-    others = [row for row in UserEntity.objects.filter(entity_id=entity_id, approved=True).exclude(user_id=member_id)
-              if role_at_least(row.role, Role.ADMIN.value)]
+    rows = UserEntity.objects.filter(entity_id=entity_id, approved=True).exclude(user_id=member_id)
+    if not is_staff(User.objects.filter(id=member_id).only("email", "username", "xero_email").first()):
+        subscriber = Entity.objects.filter(id=entity_id).values_list("subscriber_user_id", flat=True).first()
+        rows = rows.exclude(hidden_q("user__", subscriber=subscriber))
+    others = [row for row in rows if role_at_least(row.role, Role.ADMIN.value)]
     if others:
         deactivated = {str(u) for u in User.objects.filter(id__in=[r.user_id for r in others], approved=False)
                        .values_list("id", flat=True)}
@@ -331,8 +349,10 @@ def company_member(request: HttpRequest, member_id: str) -> HttpResponse:
     if early is not None:
         return early
     member_id = _uuid(member_id)
-    membership = UserEntity.objects.filter(user_id=member_id, entity_id=entity_id).first() if member_id else None
-    if membership is None:
+    membership = (UserEntity.objects.filter(user_id=member_id, entity_id=entity_id)
+                  .select_related("user", "entity").first() if member_id else None)
+    # One of Minty's team is no one a customer can find (the owner, 2026-12-21) - but the entity's subscriber is.
+    if membership is None or hides(user, membership.user, subscriber=membership.entity.subscriber_user_id):
         return refuse(request, "I couldn't find that person on this entity.", 404)
     current = str(membership.role or "")
     try:
@@ -376,6 +396,10 @@ def _sync_connection(org: Entity, access_token: str) -> None:
     try:
         listed = any(c.get("tenantId") == str(org.xero_org_id) for c in response.json() or [])
     except (ValueError, AttributeError):
+        return
+    if org.status == "onboarding":
+        # Only onboarding's finalize takes a company live (it needs its business type then - minty-db
+        # v0.37's ck_entities_business_type_live, 2026-12-21).
         return
     if listed and org.status != "connected" and not matching.pending(org):
         # Matching (Settings Phase 2): the company stays disconnected until Finish (suppliers no longer

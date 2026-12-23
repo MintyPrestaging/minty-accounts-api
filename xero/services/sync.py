@@ -70,6 +70,7 @@ from minty_db.models import (
 from minty_shared import names
 
 from xero.services import bill_text, usage
+from xero.services.failures import XeroAnswered, failed
 
 logger = logging.getLogger("minty-accounts-api")
 
@@ -116,16 +117,19 @@ def fetch_active_accounts(access_token: str, org, *, raise_lost: bool = False) -
                                 params={"where": 'Status=="ACTIVE"'}, timeout=TIMEOUT)
     except requests.RequestException as exc:
         logger.error("xero sync: accounts unreachable for org %s: %s", org, exc)
+        failed("xero_sync", exc)
         return None
     _lost(response, "the accounts", org, raise_lost)
     if response.status_code != 200:
         logger.error("xero sync: accounts answered %s for org %s: %s", response.status_code, org,
                      (response.text or "")[:300])
+        failed("xero_sync", XeroAnswered("the accounts", response.status_code))
         return None
     try:
         return (response.json() or {}).get("Accounts") or []
     except ValueError:
         logger.error("xero sync: accounts answer for org %s was not JSON", org)
+        failed("xero_sync", XeroAnswered("accounts"))
         return None
 
 
@@ -141,16 +145,19 @@ def fetch_contacts(access_token: str, org, *, raise_lost: bool = False) -> list[
                                     timeout=TIMEOUT)
         except requests.RequestException as exc:
             logger.error("xero sync: contacts page %s unreachable for org %s: %s", page, org, exc)
+            failed("xero_sync", exc)
             return None
         _lost(response, "the contacts", org, raise_lost)
         if response.status_code != 200:
             logger.error("xero sync: contacts page %s answered %s for org %s; %s gathered so far discarded",
                          page, response.status_code, org, len(contacts))
+            failed("xero_sync", XeroAnswered("the contacts", response.status_code))
             return None
         try:
             found = (response.json() or {}).get("Contacts") or []
         except ValueError:
             logger.error("xero sync: contacts page %s for org %s was not JSON", page, org)
+            failed("xero_sync", XeroAnswered("contacts"))
             return None
         contacts.extend(found)
         if len(found) < CONTACTS_PAGE:
@@ -189,6 +196,10 @@ def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) 
                     entity_id, FOLLOW_MERGES_PER_RUN)
     followed = 0
     for row in missing[:FOLLOW_MERGES_PER_RUN]:
+        # The list is made once, outside the lock: a row merged since (by an earlier relink in this run,
+        # or by another sync of the company) is done - no Xero call, no warning (logs of 2026-12-16)
+        if not Contact.objects.filter(id=row.id, record_status="active", merged_into__isnull=True).exists():
+            continue
         try:
             found = contact_by_id(access_token, org, row.xero_contact_id)
         except (requests.RequestException, ValueError) as exc:
@@ -202,6 +213,10 @@ def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) 
             merge.relink_contact(entity_id, row.id, target, None, reason="merged_in_xero")
             followed += 1
         except merge.Refused as refusal:
+            if refusal.status == 404:  # merged between the check above and the relink: already followed
+                logger.info("xero sync: company %s contact %s already merged; Xero's merge into %s needs nothing",
+                            entity_id, row.id, target)
+                continue
             logger.warning("xero sync: company %s contact %s not following Xero's merge into %s: %s", entity_id,
                            row.id, target, refusal.message)
     return followed

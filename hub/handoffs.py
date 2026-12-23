@@ -158,7 +158,7 @@ def _redeem_cors(request: HttpRequest, response: HttpResponse) -> HttpResponse:
     response["Access-Control-Allow-Origin"] = cors_origin(request, configured, settings.FRONTEND_APPS)
     response["Vary"] = "Origin"
     response["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-    response["Access-Control-Allow-Headers"] = "Content-Type"
+    response["Access-Control-Allow-Headers"] = "Content-Type, X-Request-ID, X-Minty-Session"
     response["Cache-Control"] = "no-store"
     return response
 

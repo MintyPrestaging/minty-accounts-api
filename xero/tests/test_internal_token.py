@@ -42,6 +42,7 @@ def make_entity(*, connected_by=None, xero_org_id=TENANT) -> Entity:
         country_code="HK", alpha3_code="HKG", country_name_en="Hong Kong", currency_id=currency.id)
     return Entity.objects.create(
         id=uuid.uuid4(), name="Acme Shop", status=EntityStatus.DISCONNECTED, currency_id=currency.id,
+        business_type="general",
         country_code=country.country_code, xero_org_id=xero_org_id,
         connected_by_user_id=connected_by.id if connected_by else None,
     )
