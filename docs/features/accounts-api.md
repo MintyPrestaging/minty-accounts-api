@@ -140,6 +140,15 @@ It asks Xero for the ACTIVE accounts **once**. Flask asked three times each time
   row per eligible account. The person's ticks are never changed here.
 - `entity_bill_account_xero` (Payment Requests' codes, adding fixed) likewise, and loses rows whose
   account is gone.
+- **Xero's system accounts are never ticked (2026-12-24):** an account Xero marks `SystemAccount`
+  (497 Bank Revaluations, 498/499 the currency gains, Accounts Payable, Rounding...) arrives unticked
+  in both lists, and at every sync any tick on one is turned off - `entity_account_xero`,
+  `entity_bill_account_xero` and its `account_module` rows (`sync.is_system_account`,
+  `_untick_system`; the user, 2026-12-24: on live, each company's first sync after the release
+  unticks the ones ticked before). An account restored from Minty-archived comes back unticked if it
+  is one. Before, the sync ticked every active account, so staff could pick 497-499 for an expense
+  and Xero refused 498 (TESTING, demo company). The person's ticks on every other account are
+  unchanged.
 
 **Contacts** come page by page (1,000 a page). New ones are added and renamed ones updated (their
 bills, published or not, take the new name - `bill_text`, 2026-11-24). Nothing

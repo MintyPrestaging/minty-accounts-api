@@ -200,6 +200,65 @@ def test_an_account_archived_in_minty_while_xero_was_off_comes_back_with_its_row
     assert EntityBillAccountXero.objects.get(entity_id=company.id, xero_account_id="a-1").is_active is True
 
 
+# ---- Xero's system accounts (2026-12-24) -----------------------------------------------------
+# TESTING on the demo company: 497 Bank Revaluations, 498 Unrealised Currency Gains and 499 Realised
+# Currency Gains (EXPENSE, SystemAccount set) were ticked for Petty Cash and Payment Request by this
+# sync, so staff could pick them; Xero refuses 498. A system account is never ticked.
+
+
+def _system(aid, code, name, flag):
+    return acct(aid, code, name, SystemAccount=flag)
+
+
+def test_a_new_system_account_arrives_unticked_in_both_lists(company, xero):
+    xero.accounts = [acct("a-exp", "429", "General"),
+                     _system("a-498", "498", "Unrealised Currency Gains", "UNREALISEDCURRENCYGAIN")]
+
+    _run(company)
+
+    ticks = dict(EntityAccountXero.objects.filter(account__entity_id=company.id)
+                 .values_list("xero_account_id", "is_active"))
+    assert ticks == {"a-exp": True, "a-498": False}
+    bills = dict(EntityBillAccountXero.objects.filter(entity_id=company.id)
+                 .values_list("xero_account_id", "is_active"))
+    assert bills == {"a-exp": True, "a-498": False}
+
+
+def test_a_system_account_already_ticked_is_unticked_with_its_module_rows(company, xero):
+    from minty_db.models import AccountModule
+
+    xero.accounts = [acct("a-exp", "429", "General"), acct("a-499", "499", "Realised Currency Gains")]
+    _run(company)  # before the flag was read: both ticked
+    for row in AccountInfo.objects.filter(entity_id=company.id):
+        for module in ("PETTY_CASH", "PAYMENT_REQUEST"):
+            AccountModule.objects.create(entity_id=company.id, account_id=row.id, module_code=module, is_active=True)
+    assert EntityAccountXero.objects.get(xero_account_id="a-499").is_active is True
+    xero.accounts = [acct("a-exp", "429", "General"),
+                     _system("a-499", "499", "Realised Currency Gains", "REALISEDCURRENCYGAIN")]
+
+    _run(company)
+
+    assert EntityAccountXero.objects.get(xero_account_id="a-499").is_active is False
+    assert EntityBillAccountXero.objects.get(entity_id=company.id, xero_account_id="a-499").is_active is False
+    modules = {(m.account.xero_account_id, m.module_code): m.is_active
+               for m in AccountModule.objects.filter(entity_id=company.id).select_related("account")}
+    assert modules == {("a-499", "PETTY_CASH"): False, ("a-499", "PAYMENT_REQUEST"): False,
+                       ("a-exp", "PETTY_CASH"): True, ("a-exp", "PAYMENT_REQUEST"): True}
+    # a normal account's tick, as the person left it, is untouched
+    assert EntityAccountXero.objects.get(xero_account_id="a-exp").is_active is True
+
+
+def test_a_system_account_archived_in_minty_comes_back_unticked(company, xero):
+    xero.accounts = [_system("a-497", "497", "Bank Revaluations", "BANKCURRENCYGAIN")]
+    _run(company)
+    AccountInfo.objects.filter(xero_account_id="a-497").update(record_status="archived")
+
+    _run(company)
+
+    assert EntityAccountXero.objects.get(xero_account_id="a-497").is_active is False
+    assert EntityBillAccountXero.objects.get(entity_id=company.id, xero_account_id="a-497").is_active is False
+
+
 def test_a_contact_archived_in_minty_comes_back_while_xero_has_it_a_merged_one_never(company, xero):
     kee = XeroContactSync.objects.create(entity_id=company.id, xero_contact_id="c-kee", xero_org_id=TENANT,
                                          name="Kee Wah", record_status="archived")

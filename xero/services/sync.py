@@ -331,8 +331,10 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
         # a rename in Xero shows on every bill (the user's rule, 2026-11-24)
         bill_text.refresh_accounts(entity_id, renamed)
         _repoint_replaced_settings(entity_id, snapshot)
-        _mirror_petty_cash(entity_id, org)
-        _mirror_bills(entity_id)
+        system = {guid for guid, account in snapshot.items() if is_system_account(account)}
+        _mirror_petty_cash(entity_id, org, system)
+        _mirror_bills(entity_id, system)
+        _untick_system(entity_id, system)
         if org:
             _copy_accounts(entity_id, snapshot, org)
     logger.info("xero sync: accounts for company %s: %s", entity_id, counts)
@@ -369,10 +371,11 @@ def _refresh_row(entity_id, row: AccountInfo, account: dict, counts: dict, renam
         row.record_status = "active"
         changed.append("record_status")
         counts["activated"] += 1
-        EntityAccountXero.objects.filter(account_id=row.id).update(is_active=True)
-        AccountModule.objects.filter(account_id=row.id).update(is_active=True)
-        EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id=row.xero_account_id).update(
-            is_active=True, is_deleted=False)
+        if not is_system_account(account):  # never ticked (2026-12-24); the mirrors untick it
+            EntityAccountXero.objects.filter(account_id=row.id).update(is_active=True)
+            AccountModule.objects.filter(account_id=row.id).update(is_active=True)
+            EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id=row.xero_account_id).update(
+                is_active=True, is_deleted=False)
     code = str(account.get("Code") or "").strip()
     before = (row.xero_code, row.name, row.account_type)
     if account.get("Type") not in COA_EXCLUDED_TYPES and code:
@@ -474,15 +477,40 @@ def _copy_accounts(entity_id, snapshot: dict, org) -> None:
             row.save(update_fields=["xero_account_link"])
 
 
-def _mirror_petty_cash(entity_id, org) -> None:
-    """Every Petty Cash-eligible account has an ``entity_account_xero`` row; ticks untouched."""
+def is_system_account(account: dict) -> bool:
+    """Xero's own system account (``SystemAccount`` set: 497 Bank Revaluations, 498/499 the currency
+    gains, Accounts Payable, Rounding...): never ticked for Petty Cash or Payment Request (2026-12-24,
+    TESTING: they were ticked here and Xero refuses 498). Onboarding's step-5 list uses the same test."""
+    flag = account.get("SystemAccount")
+    return isinstance(flag, str) and flag.strip() != ""
+
+
+def _untick_system(entity_id, system: set) -> None:
+    """Every tick of a Xero system account off, at every sync (the user, 2026-12-24: on live each
+    company's first sync after the release unticks the ones ticked before)."""
+    if not system:
+        return
+    ids = list(AccountInfo.objects.filter(entity_id=entity_id, xero_account_id__in=list(system))
+               .values_list("id", flat=True))
+    off = EntityAccountXero.objects.filter(account_id__in=ids, is_active=True).update(is_active=False)
+    off += AccountModule.objects.filter(account_id__in=ids, is_active=True).update(is_active=False)
+    off += EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id__in=list(system),
+                                                is_active=True).update(is_active=False)
+    if off:
+        logger.info("xero sync: %s tick(s) of Xero system accounts turned off for company %s", off, entity_id)
+
+
+def _mirror_petty_cash(entity_id, org, system: set = frozenset()) -> None:
+    """Every Petty Cash-eligible account has an ``entity_account_xero`` row; ticks untouched (a new
+    row ticked while active, a Xero system account never)."""
     existing = {e.account_id: e for e in EntityAccountXero.objects.filter(account__entity_id=entity_id)}
     for account in AccountInfo.objects.filter(entity_id=entity_id, type__in=COA_INCLUDED_TYPES):
         row = existing.get(account.id)
         if row is None:
             EntityAccountXero.objects.create(account_id=account.id, name=account.name, type=account.type,
                                              xero_org_id=org, xero_account_id=account.xero_account_id,
-                                             is_active=account.status == "ACTIVE")
+                                             is_active=account.status == "ACTIVE"
+                                             and account.xero_account_id not in system)
         else:
             row.name, row.type, row.xero_account_id = account.name, account.type, account.xero_account_id
             if org:
@@ -490,7 +518,7 @@ def _mirror_petty_cash(entity_id, org) -> None:
             row.save(update_fields=["name", "type", "xero_account_id", "xero_org_id"])
 
 
-def _mirror_bills(entity_id) -> None:
+def _mirror_bills(entity_id, system: set = frozenset()) -> None:
     """Every bill-eligible account has an ``entity_bill_account_xero`` row (``is_active`` and
     ``is_deleted`` untouched); a row naming a Xero account that is gone is deleted. A row with no Xero
     id - a code added by hand, or a Minty company's own account - is never touched."""
@@ -504,7 +532,8 @@ def _mirror_bills(entity_id) -> None:
             existing[account.xero_account_id] = EntityBillAccountXero.objects.create(
                 entity_id=entity_id, xero_account_id=account.xero_account_id, account_code=code,
                 account_name=account.name or "", account_type=account.type or "", is_default=False,
-                is_active=account.status == "ACTIVE", is_deleted=False, sort_order=0)
+                is_active=account.status == "ACTIVE" and account.xero_account_id not in system,
+                is_deleted=False, sort_order=0)
         else:
             row.account_code, row.account_name, row.account_type = code, account.name or "", account.type or ""
             row.save(update_fields=["account_code", "account_name", "account_type"])
