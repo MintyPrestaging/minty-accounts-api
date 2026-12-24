@@ -1,5 +1,5 @@
-"""``POST /api/handoff/renew`` (2026-12-24): Petty Cash web swaps its 30-minute module token for a
-fresh one shortly before it runs out - only while the Minty sign-in behind it is open, and without
+"""``POST /api/handoff/renew`` (2026-12-24): Petty Cash web and Payment Request web swap their 30-minute
+module token for a fresh one shortly before it runs out - only while the Minty sign-in behind it is open, and without
 counting as activity, so the app still signs out when Minty does (Phase 9's S1/S2)."""
 
 from __future__ import annotations
@@ -123,12 +123,51 @@ def test_anything_but_a_live_module_token_with_a_sid_is_refused(shop, token):  #
     assert "reason" not in resp.json()
 
 
-@pytest.mark.parametrize("origin", [None, "https://evil.example", PAY])
-def test_only_petty_cash_web_may_renew(shop, origin):  # noqa: F811
+@pytest.mark.parametrize("origin", [None, "https://evil.example", "https://my.example"])
+def test_only_the_two_apps_may_renew(shop, origin):  # noqa: F811
     sid = signed_in(shop["owner"])
     resp = renew(module_token(shop, sid), origin=origin)
     assert resp.status_code == 403
     assert "token" not in resp.json()
+
+
+def test_payment_request_web_gets_a_fresh_token_like_its_entry_mints(shop):  # noqa: F811
+    sid = signed_in(shop["owner"])
+    shop["modules"]("PAYMENT_REQUEST")
+    resp = renew(module_token(shop, sid, minutes=1), origin=PAY)
+    assert resp.status_code == 200
+    assert resp["Access-Control-Allow-Origin"] == PAY
+    fresh = decoded(resp)
+    assert fresh["sid"] == sid and fresh["entity_id"] == str(shop["entity"].id)
+    assert fresh["billing_enabled"] is True and fresh["petty_cash_enabled"] is False
+    assert 29 * 60 < fresh["exp"] - datetime.now(UTC).timestamp() <= 30 * 60
+
+
+def test_the_origin_decides_which_module_must_be_on(shop):  # noqa: F811
+    sid = signed_in(shop["owner"])
+    token = module_token(shop, sid)
+    shop["modules"]("PETTY_CASH")
+    assert renew(token, origin=PAY).status_code == 403
+    assert renew(token, origin=PETTY).status_code == 200
+    shop["modules"]("PAYMENT_REQUEST")
+    assert renew(token, origin=PETTY).status_code == 403
+    assert renew(token, origin=PAY).status_code == 200
+
+
+def test_payment_request_web_refuses_a_non_member_and_an_archived_company(shop):  # noqa: F811
+    shop["modules"]("PAYMENT_REQUEST")
+    sid = signed_in(shop["owner"])
+    token = module_token(shop, sid)
+    Entity.objects.filter(id=shop["entity"].id).update(archived_at=datetime.now(UTC))
+    assert renew(token, origin=PAY).status_code == 403
+    Entity.objects.filter(id=shop["entity"].id).update(archived_at=None)
+    stranger_sid = signed_in(shop["stranger"])
+    assert renew(module_token(shop, stranger_sid, user=shop["stranger"]), origin=PAY).status_code == 403
+
+
+def test_payment_request_preflight_names_its_origin(shop):  # noqa: F811
+    pre = Client().options(RENEW, HTTP_ORIGIN=PAY)
+    assert pre.status_code == 204 and pre["Access-Control-Allow-Origin"] == PAY
 
 
 def test_a_company_the_person_may_no_longer_open_gets_no_token(shop):  # noqa: F811

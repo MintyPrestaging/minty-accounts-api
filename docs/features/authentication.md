@@ -360,12 +360,13 @@ minutes without activity. **S2** Payment Request follows Minty: no 8-hour self-r
 signs out when Minty does. **S3** No warning before sign-out, for now. Known limitation: input on
 the step or form open at that moment is lost.
 
-**Petty Cash web renews early (2026-12-24).** Its 30-minute token lapsed while the person worked
+**Petty Cash web and Payment Request web renew early (2026-12-24).** Its 30-minute token lapsed while the person worked
 (the sign-in alive), and the next call was refused and the page reloaded through the hand-off - a
 save refused (production, 2026-12-23 22:52 HKT). Now, in the token's last 6 minutes, the app swaps
 it at `POST /api/handoff/renew` (below). That keeps S1/S2: a renewal is granted only while the
 sign-in's row is open and is never activity, so 60 idle minutes or a sign-out still end the app's
-sign-in. Payment Request, the hub and onboarding do not renew (unchanged).
+sign-in. Payment Request web does the same (the user, 2026-12-24); the hub and onboarding do not
+renew (unchanged).
 
 - **The idle limit is the row's.** `SESSION_COOKIE_AGE = 3600`: `django_session.expire_date` is
   pushed 60 minutes on by every save - the front door's presence refresh, at most once a minute
@@ -582,8 +583,8 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
     old `/profile*` links; minty-web has no My Profile page since 2026-11-03, so it lands on
     `/entities`, where My Profile opens in the sidebar): a fresh token at the click.
   - minty-payment-request-web keeps the token in its `billing_token` cookie for exactly the
-    token's 30 minutes. There is no refresh any more (Phase 9: the 8-hour
-    `POST /api/auth/token/refresh` is gone): a 401 clears the cookie and reloads the same company
+    token's 30 minutes. The 8-hour `POST /api/auth/token/refresh` is gone (Phase 9); since
+    2026-12-24 the token is renewed early at `POST /api/handoff/renew` (below). A 401 clears the cookie and reloads the same company
     address, which its middleware sends through `/entity/<co>/payment-request`.
 - **minty-petty-cash-web** is entered the minty-web way. `GET /handoff/petty-cash-web?next=&entity_id=`
   mints a module token for ONE company the person may see, past onboarding (else the wizard), with
@@ -591,7 +592,8 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   own `petty_cash_*` cookies for exactly the token's lifetime; a lapsed token comes back the same
   way. Its calls go to minty-petty-cash-api, which takes only a module token.
   **Renewal (2026-12-24):** `POST /api/handoff/renew` with the module token as the bearer answers
-  `{"token"}` - a fresh 30-minute token, same `sid` - from Petty Cash web's origin only (else 403).
+  `{"token"}` - a fresh 30-minute token, same `sid` - from Petty Cash web's or Payment Request
+  web's origin only (else 403; the Origin decides which app's rules apply).
   The sign-in's row is READ (`session_store.open_user`), never touched: renewing does not move the
   idle limit. Refused 401 for anything but a live module token with a `sid` and a company, or the
   sign-in of another person; 401 `reason: "session_expired"` when the sign-in has ended (the app
@@ -600,7 +602,10 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   INFO line per refusal with its reason (`hub/handoffs.py` `renew_token`,
   `hub/tests/test_handoff_renew.py`). The app renews in the token's last 6 minutes, before each call
   and every 30 s while a page is open (minty-petty-cash-web `lib/renew.ts`) - ahead of its proxy's
-  5-minute re-hand-off on a page load.
+  5-minute re-hand-off on a page load. From Payment Request web's origin the rules are
+  `go_to_payment_requests`' (the company not archived, the person a member or a superuser,
+  Payment Request on) and the token is the one `payment_request_landing_url` mints
+  (minty-payment-request-web `lib/renew.ts`, the same 6 minutes and 30 s).
 - **The hub's door** (`hub/transport.py`): minty-web, the payments app and Petty Cash read the
   hub routes (`/api/me/entities`, `/api/me/profile`, `/api/me/terms*`, `/api/me/contact`,
   `/api/me/company/*`) with that token - bearer only (`minty_shared.tokens.decode_bearer`, 60 s
