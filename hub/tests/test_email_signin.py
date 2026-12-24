@@ -203,8 +203,16 @@ def test_a_resend_waits_out_the_cooldown(db):
 def test_a_failed_send_leaves_nothing_behind_so_a_retry_works_at_once(db, monkeypatch):
     monkeypatch.setattr("django.core.mail.EmailMessage.send", lambda self, *a, **k: (_ for _ in ()).throw(OSError()))
     resp = ask(Client(), "new@test.com")
-    assert resp.status_code == 400 and "couldn't send" in resp.json()["message"]
+    # 503 + use_xero (hotfix 2026-12-24): the sign-in page says OTP is unavailable and offers Xero.
+    assert resp.status_code == 503
+    assert resp.json() == {"status": "error", "message": email_signin.SEND_FAILED, "action": "use_xero"}
     assert not EmailOtp.objects.filter(email="new@test.com").exists()
+
+
+def test_other_refusals_are_not_marked_use_xero(db):
+    ask(Client(), "new@test.com")
+    resp = ask(Client(), "new@test.com")  # inside the cooldown
+    assert resp.status_code == 400 and "action" not in resp.json()
 
 
 def test_the_answers_are_open_cors_for_the_sign_in_page(db):
