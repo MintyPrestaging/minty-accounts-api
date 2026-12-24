@@ -282,10 +282,9 @@ def renew_token(request: HttpRequest) -> HttpResponse:
         return _renew_refused(request, 401, "the sign-in is another person's")
     logctx.bind(user=user_id, entity=entity_id)
     user = User.objects.get(id=user_id)
-    if app == "payment-request":  # go_to_payment_requests' rules
+    if app == "payment-request":  # go_to_payment_requests' rules, and an approved membership (as its API asks)
         org = _entity(entity_id)
-        if org is None or not (is_superuser(user)
-                               or UserEntity.objects.filter(user_id=user.id, entity_id=org.id).exists()):
+        if org is None or not has_entity_access(user, str(org.id)):
             return _renew_refused(request, 403, "the company is not this person's to open")
         if not module_enabled(org.id, MODULE_BILL):
             return _renew_refused(request, 403, "Payment Request is off")

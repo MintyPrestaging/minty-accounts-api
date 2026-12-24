@@ -603,7 +603,7 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   `hub/tests/test_handoff_renew.py`). The app renews in the token's last 6 minutes, before each call
   and every 30 s while a page is open (minty-petty-cash-web `lib/renew.ts`) - ahead of its proxy's
   5-minute re-hand-off on a page load. From Payment Request web's origin the rules are
-  `go_to_payment_requests`' (the company not archived, the person a member or a superuser,
+  `go_to_payment_requests`' (the company not archived, the person an approved member or a superuser,
   Payment Request on) and the token is the one `payment_request_landing_url` mints
   (minty-payment-request-web `lib/renew.ts`, the same 6 minutes and 30 s).
 - **The hub's door** (`hub/transport.py`): minty-web, the payments app and Petty Cash read the

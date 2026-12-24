@@ -12,7 +12,7 @@ import pytest
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.test import Client
-from minty_db.models import Entity, User
+from minty_db.models import Entity, User, UserEntity
 
 from hub import handoffs
 from hub.session_store import session_key_for
@@ -163,6 +163,17 @@ def test_payment_request_web_refuses_a_non_member_and_an_archived_company(shop):
     Entity.objects.filter(id=shop["entity"].id).update(archived_at=None)
     stranger_sid = signed_in(shop["stranger"])
     assert renew(module_token(shop, stranger_sid, user=shop["stranger"]), origin=PAY).status_code == 403
+
+
+@pytest.mark.parametrize("origin", [PETTY, PAY])
+def test_an_unapproved_membership_gets_no_token_from_either_app(shop, origin):  # noqa: F811
+    shop["modules"]("PETTY_CASH", "PAYMENT_REQUEST")
+    sid = signed_in(shop["owner"])
+    token = module_token(shop, sid)
+    UserEntity.objects.filter(user_id=shop["owner"].id, entity_id=shop["entity"].id).update(approved=False)
+    resp = renew(token, origin=origin)
+    assert resp.status_code == 403
+    assert "token" not in resp.json()
 
 
 def test_payment_request_preflight_names_its_origin(shop):  # noqa: F811
