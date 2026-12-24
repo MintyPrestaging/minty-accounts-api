@@ -428,7 +428,14 @@ sign-in. Payment Request, the hub and onboarding do not renew (unchanged).
   a browser with no cookie, nor a live session that never held a sign-in), it sends `expired=1`
   instead of "Please log in to access this page.", and `hub_login_url(..., expired=True)` passes it
   to minty-web's `/login?expired=1` - the usual case after 60 idle minutes, when the app's token
-  (whose cookie lives as long as it) ran out at the same time.
+  (whose cookie lives as long as it) ran out at the same time. **Within the hour (the user,
+  2026-12-24):** an idle-ended sign-in is "expired" only if it ended at most an hour ago
+  (`session.EXPIRED_SAID_WITHIN`); later - the next morning, a link opened after a long break - it
+  is the plain sign-in page (production 21-24 Dec: 58 people met the pop-up, many on their first
+  open of the day, because the cookie lives 24 h). A row that is gone (signed out from another
+  tab, app or device) is always "expired". Said at most once: that redirect drops the cookie
+  (deleted, or replaced by a new session holding nobody when "Please log in" is flashed), and the
+  sign-in page clears `expired=1` from its address once read.
 - Tests never call the touch: `minty_shared.testing.sessions` (each API's root `conftest.py`) fakes
   it - every sign-in lives unless `hub_sessions.end(sid)`. The e2e helpers that mint their own
   tokens mint them with no `sid` (a made-up one names no sign-in and is refused).

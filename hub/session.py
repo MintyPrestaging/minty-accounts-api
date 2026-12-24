@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -43,6 +44,9 @@ USER_KEY = "user_id"
 LOGIN_SID_KEY = "login_sid"
 FLASHES_KEY = "_flashes"
 PRESENCE_KEY = "presence_seen_at"
+#: "Your session has expired" only when the sign-in ended at most this long ago (the user,
+#: 2026-12-24): opening Minty the next morning is the plain sign-in page, not the pop-up.
+EXPIRED_SAID_WITHIN = timedelta(hours=1)
 #: Presence is refreshed at most this often per session (Flask's ``SEEN_REFRESH_SECONDS``).
 SEEN_REFRESH_SECONDS = 60
 
@@ -63,18 +67,22 @@ def signed_in_user(request: HttpRequest) -> User | None:
 
 
 def sign_in_ended(request: HttpRequest) -> bool:
-    """Whether the browser came with a cookie naming a sign-in that has ENDED - 60 minutes without
-    activity, or signed out or switched off since (2026-11-19: the hub's sign-in page then says
-    "Your session has expired"). Asked once nobody is signed in by the cookie: an expired row that
-    held a person, or a row that is gone. A live row is a session that never held a sign-in (a
-    flashed message, a preview set), and no cookie is a browser that was never signed in."""
+    """Whether the browser came with a cookie naming a sign-in that has just ENDED - signed out
+    (from another tab, app or device: the row is gone), or 60 minutes without activity within the
+    last ``EXPIRED_SAID_WITHIN`` (2026-11-19: the hub's sign-in page then says "Your session has
+    expired"; the hour, the user 2026-12-24 - after a long break it is the plain sign-in page).
+    Asked once nobody is signed in by the cookie. A live row is a session that never held a sign-in
+    (a flashed message, a preview set), and no cookie is a browser that was never signed in. The
+    cookie goes with this request either way (``SessionMiddleware`` deletes a cookie whose session
+    is empty), so it is said at most once."""
     key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
     if not key:
         return False
     row = Session.objects.filter(session_key=key).first()
     if row is None:
         return True
-    if row.expire_date > timezone.now():
+    now = timezone.now()
+    if row.expire_date > now or now - row.expire_date > EXPIRED_SAID_WITHIN:
         return False
     return bool(SessionStore().decode(row.session_data).get(USER_KEY))
 

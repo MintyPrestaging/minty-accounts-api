@@ -252,6 +252,50 @@ def test_a_hand_off_with_no_sign_in_before_is_not_expired(shop):  # noqa: F811
     assert "expired" not in door and "expired" not in page and "flash" in page
 
 
+@pytest.mark.parametrize("ended_ago, says_expired", [
+    (timedelta(minutes=59), True), (timedelta(minutes=61), False), (timedelta(hours=20), False)])
+def test_expired_is_said_only_within_an_hour_of_the_sign_in_ending(shop, ended_ago, says_expired):  # noqa: F811
+    # The user, 2026-12-24: opening Minty the next morning (or after a long break) is the plain
+    # sign-in page; "Your session has expired" only when it ended within the last hour.
+    client = login(Client(), shop["owner"], sid="idle-sid")
+    Session.objects.filter(session_key=session_key_for("idle-sid")).update(expire_date=timezone.now() - ended_ago)
+    door, page = door_and_sign_in_page(client, "/handoff/minty-web")
+    if says_expired:
+        assert door["expired"] == ["1"] and page["expired"] == ["1"] and "flash" not in page
+    else:
+        assert "expired" not in door and "expired" not in page and "flash" in page
+
+
+def test_a_sign_out_elsewhere_is_said_as_expired(shop):  # noqa: F811
+    # The row is gone (sign-out flushes it): this browser was signed out from another tab, app or
+    # device - "Your session has expired" (either they signed out or the session expired).
+    client = login(Client(), shop["owner"], sid="out-sid")
+    Session.objects.filter(session_key=session_key_for("out-sid")).delete()
+    door, page = door_and_sign_in_page(client, "/handoff/minty-web")
+    assert door["expired"] == ["1"] and page["expired"] == ["1"]
+
+
+@pytest.mark.parametrize("how", ["idle", "signed_out", "long_ago"])
+def test_the_door_drops_a_cookie_naming_an_ended_sign_in(shop, how):  # noqa: F811
+    # Said at most once: the redirect that meets the ended sign-in drops its cookie - deleted, or
+    # (the plain sign-in, whose "Please log in" is flashed) replaced by a new session holding nobody.
+    client = login(Client(), shop["owner"], sid="gone-sid")
+    old = session_key_for("gone-sid")
+    rows = Session.objects.filter(session_key=old)
+    if how == "signed_out":
+        rows.delete()
+    else:
+        rows.update(expire_date=timezone.now() - (timedelta(minutes=1) if how == "idle" else timedelta(hours=3)))
+    door = client.get("/handoff/minty-web")
+    cookie = door.cookies.get(settings.SESSION_COOKIE_NAME)
+    assert cookie is not None and cookie.value != old
+    if cookie.value:
+        fresh = SessionStore(session_key=cookie.value).load()
+        assert session.USER_KEY not in fresh
+    else:
+        assert cookie["max-age"] == 0
+
+
 def test_a_live_session_that_never_held_a_sign_in_is_not_expired(db):
     client = Client()
     store = SessionStore()

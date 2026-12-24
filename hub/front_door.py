@@ -9,9 +9,9 @@ Flask-Login's ``login_required`` (Phase 6 of the Flask retirement, 2026-11-06).
 - ``GET /index``: the company list (old links and redirects still name it).
 - ``signed_in_or_door(request)``: Flask-Login's gate - the signed-in person, or a redirect to ``/``
   with ``next`` (this request's path and query) and "Please log in to access this page." (info) -
-  or, when the cookie names a sign-in that has ended (``sign_in_ended``: 60 minutes without
-  activity, signed out), ``expired=1`` instead of the message: the sign-in page then says "Your
-  session has expired" (2026-11-19).
+  or, when the cookie names a sign-in that has ended (``sign_in_ended``: signed out, or 60 minutes
+  without activity within the last hour), ``expired=1`` instead of the message: the sign-in page
+  then says "Your session has expired" (2026-11-19; the hour, the user 2026-12-24).
   An email's link carries ``for=`` (``hub/recipient.py``, 2026-12-14): nobody signed in - the
   sign-in page with that person's email filled in; someone else signed in - signed out, then
   that same sign-in page (the owner dropped the "This email was for someone else" choice the
