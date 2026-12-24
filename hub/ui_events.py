@@ -114,7 +114,9 @@ def ui_events(request: HttpRequest) -> HttpResponse:
     if request.method != "POST":
         return HttpResponse("Method Not Allowed", status=405, content_type="text/plain")
     if not _from_a_front_end(request):
-        logger.warning("ui-events refused: not from a front end")
+        logger.warning(
+            "ui-events refused: not from a front end (origin=%r)", (request.headers.get("Origin") or "")[:200] or None
+        )
         return HttpResponse("Forbidden", status=403, content_type="text/plain")
     if len(request.body) > MAX_BODY_BYTES:
         return _refuse(request, "too large", 413)

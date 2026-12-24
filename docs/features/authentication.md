@@ -387,7 +387,10 @@ the step or form open at that moment is lost.
   Request reloads the same company address through its middleware (accounts-api's company
   hand-off), Onboarding's `/state` re-check relaunches through `/entity/<co>/modules` - all of
   which reach the sign-in page when the session is gone. So signing out of Minty ends every app.
-  This service's hub door (`hub/transport.bearer_claims`) touches directly, same cache, no HTTP.
+  This service's hub door (`hub/transport.bearer_claims`) touches directly, same cache, no HTTP,
+  and (2026-12-24) also reads the sign-in's row on every call (`session_store.still_open`), so a
+  sign-out (`/logout` deletes the row) closes the hub at once on every worker. The other APIs still
+  go by their own process's `SessionGate`, so they may take a signed-out bearer for up to a minute.
 - **A token with no `sid`** (minted before Phase 9, or by hand) passes until it expires - no mass
   sign-out at release. **accounts-api unreachable**, or any answer but 200/410 (a 404 from an
   accounts-api without the route included), is logged at ERROR; (minty-shared v0.9, owner 2026-11-19: "short grace, then refuse") the token is honoured only while that sign-in was confirmed alive in the last 5 minutes, then the request is refused 503 "Minty can't check your sign-in just now. Try again in a minute." (`SessionCheckUnavailableError`) - nobody is signed out by an outage, and a sign-in known to have ended stays ended. This service's own

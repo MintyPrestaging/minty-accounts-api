@@ -103,6 +103,13 @@ def touched_user(sid: str) -> str | None:
     return str(user_id)
 
 
+def still_open(sid: str) -> bool:
+    """Whether the sign-in ``sid`` names still has its row (a read; nothing kept alive). A sign-out
+    deletes the row (``sign_out`` -> ``flush``), so this sees it at once, on every worker - unlike
+    ``tokens.SESSIONS``, which remembers "alive" for a minute per process."""
+    return Session.objects.filter(session_key=session_key_for(sid), expire_date__gt=timezone.now()).exists()
+
+
 def touch(sid: str) -> bool:
     """:func:`touched_user` as a yes/no - the hub's own bearer routes' question."""
     return touched_user(sid) is not None

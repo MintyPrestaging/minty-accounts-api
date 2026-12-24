@@ -203,6 +203,18 @@ def test_only_the_front_ends_may_send(db):
     assert UiEvent.objects.count() == 0
 
 
+def test_a_refusal_names_the_origin_it_came_from(db, caplog):
+    # Production saw bursts of these from real browsers (2026-12-23); the Origin says which host.
+    with caplog.at_level("WARNING"):
+        send(Client(), batch(), origin="https://evil.example")
+        Client().post(URL, json.dumps(batch()), content_type="text/plain;charset=UTF-8")
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("ui-events refused")]
+    assert lines == [
+        "ui-events refused: not from a front end (origin='https://evil.example')",
+        "ui-events refused: not from a front end (origin=None)",
+    ]
+
+
 @pytest.mark.parametrize(
     "body",
     [

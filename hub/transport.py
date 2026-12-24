@@ -141,8 +141,10 @@ def bearer_claims(request: HttpRequest) -> dict | None:
         return None
     # The sign-in behind the token (Phase 9): ended = no token; alive = kept alive (this call is
     # activity). Here directly, at most once a minute per sid; a token with no sid lives until it
-    # expires.
-    if not tokens.SESSIONS.alive(claims.get("sid"), session_store.touch):
+    # expires. The gate remembers "alive" for that minute in this process, so a sign-out is also
+    # checked on every call by its row (a read): the hub refuses a signed-out bearer at once.
+    sid = claims.get("sid")
+    if not tokens.SESSIONS.alive(sid, session_store.touch) or (sid and not session_store.still_open(sid)):
         logger.info("hub bearer refused: its sign-in has ended")
         tokens.mark_session_ended(request)
         return None

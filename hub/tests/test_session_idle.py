@@ -279,6 +279,32 @@ def test_a_hub_call_is_activity(db):
     assert expiry(store) - timezone.now() > timedelta(minutes=59)
 
 
+def test_a_signed_out_sign_in_closes_the_hub_at_once(db):
+    # The sign-in check remembers "alive" for a minute per process; a sign-out must not wait for it
+    # (2026-12-11: the hub took the old bearer 0.7 s after the person signed out elsewhere).
+    me = make_user()
+    store, sid = signed_in_store(me)
+    bearer = f"Bearer {token(me.id, sid=sid)}"
+    assert Client().get("/api/me/terms", HTTP_AUTHORIZATION=bearer).status_code == 200
+    store.flush()  # what sign_out does
+    resp = Client().get("/api/me/terms", HTTP_AUTHORIZATION=bearer)
+    assert resp.status_code == 401
+    assert resp.json() == {"error": "unauthorized", "reason": "session_expired"}
+
+
+def test_logging_out_closes_the_hub_for_that_bearer_at_once(db):
+    me = make_user()
+    store, sid = signed_in_store(me)
+    bearer = f"Bearer {token(me.id, sid=sid)}"
+    assert Client().get("/api/me/terms", HTTP_AUTHORIZATION=bearer).status_code == 200
+    browser = Client()
+    browser.cookies[settings.SESSION_COOKIE_NAME] = store.session_key
+    assert browser.post("/logout", HTTP_ORIGIN=settings.MINTY_WEB_URL)["Location"] == "/"
+    resp = Client().get("/api/me/terms", HTTP_AUTHORIZATION=bearer)
+    assert resp.status_code == 401
+    assert resp.json() == {"error": "unauthorized", "reason": "session_expired"}
+
+
 def test_a_token_from_before_the_sid_still_opens_the_hub_until_it_expires(db):
     me = make_user()
     resp = Client().get("/api/me/terms", HTTP_AUTHORIZATION=f"Bearer {token(me.id)}")

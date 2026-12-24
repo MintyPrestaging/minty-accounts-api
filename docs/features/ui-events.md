@@ -50,7 +50,7 @@ tracker started (a crash on the first render) is held and sent once it has.
 
 ## Ingest - `POST /api/v1/ui-events` (this service, `hub/ui_events.py`)
 
-From the four front ends only (403 otherwise). Refuses a whole batch over 64 KB (413), not JSON or
+From the four front ends only (403 otherwise; the WARNING names the request's Origin, `origin=None` when it has none, since 2026-12-24). Refuses a whole batch over 64 KB (413), not JSON or
 not the shape, with an unknown `app` or event type, or over 50 events (400), and past 600 events
 per tab or 3,000 per address in 10 minutes (429 - the address is hashed in memory, never stored).
 A single bad event is dropped and counted. Duplicates are dropped by `client_event_id`.
