@@ -44,6 +44,7 @@ urlpatterns = [
     # Phase 9 (2026-11-19): the other APIs keep a sign-in alive, and learn it has ended.
     path("api/internal/session/touch", session_store.internal_session_touch, name="internal_session_touch"),
     path("api/handoff/redeem", handoffs.redeem_code, name="redeem_handoff_code"),
+    path("api/handoff/renew", handoffs.renew_token, name="renew_module_token"),
     # Phase 5 (2026-11-06): the public routes, Flask's paths.
     path("auth/notices", public.auth_notices, name="auth_notices"),
     path("legal/current", public.legal_current, name="legal_current"),

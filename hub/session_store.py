@@ -85,12 +85,10 @@ class SessionStore(DbSessionStore):
         return super().get_expiry_age(**kwargs)
 
 
-def touched_user(sid: str) -> str | None:
-    """Keep the sign-in ``sid`` names alive: its person's id, the row's expiry pushed on; None when
-    it has ended (no live row, another sign-in's row, or the person gone or switched off)."""
-    key = session_key_for(sid)
-    now = timezone.now()
-    row = Session.objects.filter(session_key=key, expire_date__gt=now).first()
+def open_user(sid: str) -> str | None:
+    """The person of the open sign-in ``sid`` names - a read, nothing kept alive; None when it has
+    ended (no live row, another sign-in's row, or the person gone or switched off)."""
+    row = Session.objects.filter(session_key=session_key_for(sid), expire_date__gt=timezone.now()).first()
     if row is None:
         return None
     data = SessionStore().decode(row.session_data)
@@ -99,8 +97,17 @@ def touched_user(sid: str) -> str | None:
     user_id = data.get("user_id")
     if not user_id or not User.objects.filter(id=user_id, approved=True).exists():
         return None
-    Session.objects.filter(session_key=key).update(expire_date=now + timedelta(seconds=settings.SESSION_COOKIE_AGE))
     return str(user_id)
+
+
+def touched_user(sid: str) -> str | None:
+    """Keep the sign-in ``sid`` names alive: :func:`open_user`, with the row's expiry pushed on."""
+    user_id = open_user(sid)
+    if user_id is None:
+        return None
+    Session.objects.filter(session_key=session_key_for(sid)).update(
+        expire_date=timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE))
+    return user_id
 
 
 def still_open(sid: str) -> bool:

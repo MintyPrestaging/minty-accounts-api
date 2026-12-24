@@ -360,6 +360,13 @@ minutes without activity. **S2** Payment Request follows Minty: no 8-hour self-r
 signs out when Minty does. **S3** No warning before sign-out, for now. Known limitation: input on
 the step or form open at that moment is lost.
 
+**Petty Cash web renews early (2026-12-24).** Its 30-minute token lapsed while the person worked
+(the sign-in alive), and the next call was refused and the page reloaded through the hand-off - a
+save refused (production, 2026-12-23 22:52 HKT). Now, in the token's last 6 minutes, the app swaps
+it at `POST /api/handoff/renew` (below). That keeps S1/S2: a renewal is granted only while the
+sign-in's row is open and is never activity, so 60 idle minutes or a sign-out still end the app's
+sign-in. Payment Request, the hub and onboarding do not renew (unchanged).
+
 - **The idle limit is the row's.** `SESSION_COOKIE_AGE = 3600`: `django_session.expire_date` is
   pushed 60 minutes on by every save - the front door's presence refresh, at most once a minute
   (`refresh_presence`, from every hand-off, `/enter`, `/entity`...) - and by every touch below.
@@ -576,6 +583,17 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   Petty Cash on; `entity_id` may be the app's `<shortid>/<name>` form. The app keeps it in its
   own `petty_cash_*` cookies for exactly the token's lifetime; a lapsed token comes back the same
   way. Its calls go to minty-petty-cash-api, which takes only a module token.
+  **Renewal (2026-12-24):** `POST /api/handoff/renew` with the module token as the bearer answers
+  `{"token"}` - a fresh 30-minute token, same `sid` - from Petty Cash web's origin only (else 403).
+  The sign-in's row is READ (`session_store.open_user`), never touched: renewing does not move the
+  idle limit. Refused 401 for anything but a live module token with a `sid` and a company, or the
+  sign-in of another person; 401 `reason: "session_expired"` when the sign-in has ended (the app
+  shows "Your session has expired"); 403 when the company is archived or setting up, Petty Cash is
+  off, or the person may no longer see it - all read again, never copied from the old token. One
+  INFO line per refusal with its reason (`hub/handoffs.py` `renew_token`,
+  `hub/tests/test_handoff_renew.py`). The app renews in the token's last 6 minutes, before each call
+  and every 30 s while a page is open (minty-petty-cash-web `lib/renew.ts`) - ahead of its proxy's
+  5-minute re-hand-off on a page load.
 - **The hub's door** (`hub/transport.py`): minty-web, the payments app and Petty Cash read the
   hub routes (`/api/me/entities`, `/api/me/profile`, `/api/me/terms*`, `/api/me/contact`,
   `/api/me/company/*`) with that token - bearer only (`minty_shared.tokens.decode_bearer`, 60 s

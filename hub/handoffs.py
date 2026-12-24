@@ -40,9 +40,10 @@ import jwt
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from minty_db.models import Entity, EntityFunction, EntityFunctionMap, EntityView, User, UserEntity
+from minty_shared import logctx, tokens
 
 from core.flask_json import flask_json
-from hub import module_trials, parked
+from hub import module_trials, parked, session_store
 from hub.addresses import canonical_redirect, canonical_ref, company_path, resolve
 from hub.front_door import signed_in_or_door
 from hub.links import handoff_origin, parse
@@ -89,14 +90,16 @@ CODE_REFUSED = "This sign-in link has already been used or has run out. Open it 
 
 
 def module_token(request: HttpRequest | None, user_id, entity_id, xero_org_id, role: str = "",
-                 billing_enabled: bool = True, petty_cash_enabled: bool = True) -> str:
+                 billing_enabled: bool = True, petty_cash_enabled: bool = True, sid: str | None = None) -> str:
+    """The app's 30-minute token. ``sid`` is the sign-in's, from ``request``'s session unless given
+    (a renewal has no session, only the old token's sid)."""
     user = User.objects.filter(id=user_id).first() if user_id else None
     now = datetime.now(UTC)
     payload = {
         "user_id": str(user_id), "entity_id": str(entity_id) if entity_id else "",
         "xero_org_id": str(xero_org_id or ""), "role": role or "",
         "system_role": str(user.system_role or "") if user else "", "module": MODULE_TOKEN_CLAIM,
-        "sid": (login_sid(request) or "") if request is not None else "",
+        "sid": sid if sid is not None else ((login_sid(request) or "") if request is not None else ""),
         "billing_enabled": billing_enabled, "petty_cash_enabled": petty_cash_enabled,
         "is_view_only": bool(entity_id) and is_superuser_readonly(user, str(entity_id)),
         "exp": now + timedelta(minutes=MODULE_TOKEN_MINUTES), "iat": now,
@@ -205,6 +208,76 @@ def redeem_code(request: HttpRequest) -> HttpResponse:
         logger.warning("Hand-off code refused: redeemed from %r, handed to %r", origin, data.get("origin"))
         return _code_refused(request, 403)
     return _redeem_cors(request, flask_json({"token": data["token"]}))
+
+
+# ---- renewing Petty Cash web's token (2026-12-24) -----------------------------------------------
+
+RENEW_REFUSED = "Your sign-in to this app has run out. Taking you back to Minty."
+
+
+def _renew_cors(request: HttpRequest, response: HttpResponse) -> HttpResponse:
+    response["Access-Control-Allow-Origin"] = cors_origin(request, (settings.PETTY_CASH_WEB_URL,), ("pettycash",))
+    response["Vary"] = "Origin"
+    response["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Request-ID, X-Minty-Session"
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _renew_refused(request: HttpRequest, status: int, why: str, **extra) -> HttpResponse:
+    """The refusal, logged once with its reason (no "Unauthorized: ..." warning from Django on top:
+    an ended sign-in is ordinary, as a spent hand-off code is)."""
+    logger.info("token renewal refused (%s): %s", status, why)
+    message = NO_PERMISSION if status == 403 else RENEW_REFUSED
+    response = _renew_cors(request, flask_json({"error": message, **extra}, status))
+    response._has_been_logged = True
+    return response
+
+
+def renew_token(request: HttpRequest) -> HttpResponse:
+    """``POST /api/handoff/renew`` with Petty Cash web's module token as the bearer: a fresh one,
+    ``{"token"}``, a little before the old one runs out - so a save never goes out on a lapsed token
+    (production, 2026-12-23). Only while the Minty sign-in behind it is open, and the renewal is
+    not activity (a read of the row, never a touch): 60 idle minutes or a sign-out still end the
+    app's sign-in (Phase 9's S1/S2). The company, role and modules are read again, never copied.
+    401 for a token that is not a live module token with a sid; 401 ``reason: session_expired`` when
+    the sign-in has ended; 403 from anywhere but Petty Cash web, or for a company the person may no
+    longer open in Petty Cash."""
+    if request.method == "OPTIONS":
+        return _renew_cors(request, HttpResponse(status=204))
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST", "OPTIONS"])
+    origin = (request.headers.get("Origin") or "").rstrip("/")
+    if not origin or cors_origin(request, (settings.PETTY_CASH_WEB_URL,), ("pettycash",)) != origin:
+        return _renew_refused(request, 403, "not from Petty Cash web")
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return _renew_refused(request, 401, "no bearer")
+    try:
+        claims = tokens.decode_bearer(header[7:].strip(), settings.SECRET_KEY,
+                                      options={"require": ["exp", "user_id", "entity_id", "sid"]})
+    except jwt.PyJWTError as exc:
+        return _renew_refused(request, 401, f"token refused ({type(exc).__name__})")
+    sid, entity_id = str(claims.get("sid") or ""), str(claims.get("entity_id") or "")
+    if claims.get("module") != MODULE_TOKEN_CLAIM or not sid or not entity_id:
+        return _renew_refused(request, 401, "not a module token with a sign-in and a company")
+    user_id = session_store.open_user(sid)
+    if user_id is None:
+        tokens.mark_session_ended(request)
+        return _renew_refused(request, 401, "its sign-in has ended", **tokens.unauthorized_reason(request))
+    if user_id != str(claims.get("user_id")):
+        return _renew_refused(request, 401, "the sign-in is another person's")
+    logctx.bind(user=user_id, entity=entity_id)
+    user = User.objects.get(id=user_id)
+    if entity_context(user, entity_id) is None:
+        return _renew_refused(request, 403, "the company is not this person's to open")
+    org = Entity.objects.get(id=entity_id)
+    if org.status == "onboarding" or not module_enabled(org.id, MODULE_PETTY_CASH):
+        return _renew_refused(request, 403, "the company is setting up or Petty Cash is off")
+    token = module_token(None, user.id, org.id, org.xero_org_id, _role(user, org.id),
+                         module_enabled(org.id, MODULE_BILL), True, sid=sid)
+    logger.info("token renewed for Petty Cash web")
+    return _renew_cors(request, flask_json({"token": token}))
 
 
 # ---- where each app is entered ------------------------------------------------------------------
