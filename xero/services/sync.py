@@ -71,6 +71,7 @@ from minty_shared import names
 
 from xero.services import bill_text, usage
 from xero.services.failures import XeroAnswered, failed
+from xero.services.xero_http import send
 
 logger = logging.getLogger("minty-accounts-api")
 
@@ -113,8 +114,8 @@ def fetch_active_accounts(access_token: str, org, *, raise_lost: bool = False) -
     """Xero's ACTIVE accounts; None when Xero could not be asked or refused (logged) - ``AccessLost``
     instead for a 403 when ``raise_lost``."""
     try:
-        response = requests.get(f"{settings.XERO_API_BASE_URL}/Accounts", headers=_headers(access_token, org),
-                                params={"where": 'Status=="ACTIVE"'}, timeout=TIMEOUT)
+        response = send("get", f"{settings.XERO_API_BASE_URL}/Accounts", headers=_headers(access_token, org),
+                        params={"where": 'Status=="ACTIVE"'}, timeout=TIMEOUT)
     except requests.RequestException as exc:
         logger.error("xero sync: accounts unreachable for org %s: %s", org, exc)
         failed("xero_sync", exc)
@@ -140,9 +141,9 @@ def fetch_contacts(access_token: str, org, *, raise_lost: bool = False) -> list[
     page = 1
     while True:
         try:
-            response = requests.get(f"{settings.XERO_API_BASE_URL}/Contacts", headers=_headers(access_token, org),
-                                    params={"page": page, "pageSize": CONTACTS_PAGE, "order": "Name ASC"},
-                                    timeout=TIMEOUT)
+            response = send("get", f"{settings.XERO_API_BASE_URL}/Contacts", headers=_headers(access_token, org),
+                            params={"page": page, "pageSize": CONTACTS_PAGE, "order": "Name ASC"},
+                            timeout=TIMEOUT)
         except requests.RequestException as exc:
             logger.error("xero sync: contacts page %s unreachable for org %s: %s", page, org, exc)
             failed("xero_sync", exc)
@@ -169,8 +170,8 @@ def contact_by_id(access_token: str, org, guid: str) -> dict | None:
     """Xero's contact ``guid`` as ``GET /Contacts/{id}`` answers it (``ContactStatus``,
     ``MergedToContactID``), or None when Xero no longer has it. Raises ``requests.RequestException``
     on any other answer."""
-    response = requests.get(f"{settings.XERO_API_BASE_URL}/Contacts/{guid}", headers=_headers(access_token, org),
-                            timeout=TIMEOUT)
+    response = send("get", f"{settings.XERO_API_BASE_URL}/Contacts/{guid}", headers=_headers(access_token, org),
+                    timeout=TIMEOUT)
     if response.status_code == 404:
         return None
     if response.status_code != 200:

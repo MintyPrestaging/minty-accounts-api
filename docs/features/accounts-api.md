@@ -183,6 +183,15 @@ company live, and minty-db v0.37 refuses a live company without a business type.
 - Each half is one transaction under the company's sync lock (`sync.lock`, Flask's key),
   `pg_advisory_xact_lock(hashtextextended('xero-sync:<entity>', 0))`, so two syncs of one company
   never overlap.
+- **Xero's rate limit (2026-12-24, minty-shared-py v0.43):** every Xero call of the sync and the
+  connect (`fetch_active_accounts`, `fetch_contacts`, `contact_by_id`, `organisation_facts`) goes
+  through `xero/services/xero_http.py` `send`: a 429 is waited out when Xero asks for 3 s or less
+  (once), and each call takes its turn in the organisation's budget, shared with Petty Cash's and
+  Payment Request's publishes (`minty_shared.django.xero_gate`, the table `xero_rate_budget`: about
+  50 calls a minute and 4 at once per organisation, on its own connection, so never a lock inside
+  the sync's transaction). A call still refused is a failed fetch (above). `MINTY_XERO_GATE` is
+  required (True in `config/settings.py`, False in the test settings). On 2026-12-23 LOVE AND
+  PEACE's syncs got 429 in the same minutes as its bulk publish.
 - **Lock order: the sync lock first, then the company row** (production deadlock, 2026-11-26). A
   write under the sync lock to a table with a foreign key to `entities` takes `FOR KEY SHARE` on the
   company row. So a transaction that held that row `FOR UPDATE` and then waited for the sync lock
@@ -190,7 +199,7 @@ company live, and minty-db v0.37 refuses a live company without a business type.
   `select_for_update` of the company (matching's `start_change`, `cancel_change`,
   `sync_during_change`, `finish`) now takes `sync.lock` first.
 
-Tests: `xero/tests/test_sync.py`, `hub/tests/test_xero_lock_order.py` (Postgres only).
+Tests: `xero/tests/test_sync.py`, `hub/tests/test_xero_lock_order.py` (Postgres only), `hub/tests/test_xero_rate_limit.py` (a 429 waited out, every call takes its turn).
 
 ## The hub and the public routes (Phase 5, 2026-11-06; built and tested locally, not deployed)
 

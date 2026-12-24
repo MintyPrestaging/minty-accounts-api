@@ -27,6 +27,10 @@ from minty_shared.config import django_database  # noqa: E402
 
 from config.settings import *  # noqa: E402,F403
 
+# The shared Xero budget (xero_gate) is off: the tests' fake Xero answers name made-up organisations
+# (minty-petty-cash-api tests the gate against the real table).
+MINTY_XERO_GATE = False
+
 # No test sends real mail: Django's in-memory outbox (mail.outbox).
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 

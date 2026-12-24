@@ -43,6 +43,7 @@ from minty_db.models import AccountInfo, CurrencyInfo, Entity, User, UserToken, 
 
 from xero.services import sync, usage
 from xero.services.tokens import TOKEN_URL, XERO_TIMEOUT, refresh_lock, resolve_entity_access_token
+from xero.services.xero_http import send
 
 logger = logging.getLogger("minty-accounts-api")
 
@@ -315,7 +316,7 @@ class OrganisationFacts:
 
 def organisation_facts(access_token, tenant_id) -> OrganisationFacts:
     """The year end, base currency and name from Xero's Organisation. Raises on any failure."""
-    response = requests.get(f"{settings.XERO_API_BASE_URL}/Organisation", timeout=15, headers={
+    response = send("get", f"{settings.XERO_API_BASE_URL}/Organisation", timeout=15, headers={
         **_bearer(access_token), "Xero-Tenant-Id": str(tenant_id), "Accept": "application/json"})
     logger.info("Xero Organisation: status=%s org=%s", response.status_code, tenant_id)
     if response.status_code != 200:
