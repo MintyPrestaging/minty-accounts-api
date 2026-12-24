@@ -183,6 +183,14 @@ company live, and minty-db v0.37 refuses a live company without a business type.
 - Each half is one transaction under the company's sync lock (`sync.lock`, Flask's key),
   `pg_advisory_xact_lock(hashtextextended('xero-sync:<entity>', 0))`, so two syncs of one company
   never overlap.
+- **Xero refusing the sync (403; 2026-12-24, the LOVE AND PEACE gap):** from 15:48 HKT on 23 Dec every
+  sync of LOVE AND PEACE got 403 AuthenticationUnsuccessful and the company still read "connected".
+  Now a 403 on the accounts or the contacts stops the sync and asks Xero's own list of connections
+  (`sync._after_refusal`, the rule Petty Cash's publish uses): the organisation no longer listed marks
+  the company `disconnected` (never the other way, never one still `onboarding`) and the route answers
+  409 `{"error": "Xero needs to be connected again.", "reconnect": true}`; still listed, or the list
+  not answering, keeps the status with an ERROR line. Each 403 is a `job_error` row (`xero_sync`).
+  Tests: `xero/tests/test_sync_access_lost.py`.
 - **Xero's rate limit (2026-12-24, minty-shared-py v0.43):** every Xero call of the sync and the
   connect (`fetch_active_accounts`, `fetch_contacts`, `contact_by_id`, `organisation_facts`) goes
   through `xero/services/xero_http.py` `send`: a 429 is waited out when Xero asks for 3 s or less

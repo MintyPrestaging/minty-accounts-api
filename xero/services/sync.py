@@ -76,6 +76,7 @@ from xero.services.xero_http import send
 logger = logging.getLogger("minty-accounts-api")
 
 TIMEOUT = (10, 60)
+CONNECTIONS_URL = "https://api.xero.com/connections"
 CONTACTS_PAGE = 1000
 #: Opening Settings reads Xero at most this often per company (owner's decisions doc C2, 2026-11-19).
 SETTINGS_READ_EVERY = timedelta(minutes=2)
@@ -601,6 +602,43 @@ def _copy_contacts(entity_id, contacts: list[dict], org) -> None:
             row.save(update_fields=["xero_contact_link"])
 
 
+def _after_refusal(entity_id, access_token: str, org) -> bool:
+    """Xero answered a sync 403 (2026-12-24: LOVE AND PEACE read "connected" for a day while every
+    sync was refused). Xero's own list of connections decides, as at Petty Cash's publish: the
+    organisation no longer listed marks the company disconnected - never the other way, and never a
+    company still onboarding (onboarding's own flow owns it). Still listed, or the list not
+    answering, keeps the status: an ERROR line and a job_error row. True when marked disconnected."""
+    failed("xero_sync", XeroAnswered("the organisation", 403))
+    try:
+        response = send("get", CONNECTIONS_URL, headers={"Authorization": f"Bearer {access_token}"}, timeout=TIMEOUT)
+        listed = (
+            any(c.get("tenantId") == str(org) for c in response.json() or [])
+            if response.status_code == 200 else None
+        )
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        logger.error("xero sync: Xero refused org %s (403) and its connections list failed: %s; status kept",
+                     org, exc)
+        return False
+    if listed is None:
+        logger.error("xero sync: Xero refused org %s (403) and its connections list answered %s; status kept",
+                     org, response.status_code)
+        return False
+    if listed:
+        logger.error("xero sync: Xero refused org %s (403) though it still lists the connection; status kept", org)
+        return False
+    from minty_db.models import Entity
+
+    marked = Entity.objects.filter(id=entity_id).exclude(status__in=("disconnected", "onboarding")).update(
+        status="disconnected")
+    if marked:
+        logger.warning("xero sync: Xero no longer lists org %s for company %s; company marked disconnected",
+                       org, entity_id)
+        return True
+    logger.warning("xero sync: Xero no longer lists org %s for company %s (onboarding or already disconnected)",
+                   org, entity_id)
+    return False
+
+
 def read_recently(entity_id) -> bool:
     """The company's Xero contacts were read under ``SETTINGS_READ_EVERY`` ago: every sync stamps
     each copy's ``synced_at`` (``_copy_contacts``), so the newest stamp is the last read. Two workers
@@ -611,9 +649,15 @@ def read_recently(entity_id) -> bool:
 
 def sync_company(entity_id, access_token: str, org) -> dict:
     """Both halves. ``{"accounts": counts | None, "contacts": counts | None}``; None = Xero
-    could not be asked (nothing changed)."""
-    accounts = fetch_active_accounts(access_token, org)
-    contacts = fetch_contacts(access_token, org)
+    could not be asked (nothing changed). A 403 reads Xero's connections (``_after_refusal``): the
+    company marked disconnected adds ``"reconnect": True``."""
+    try:
+        accounts = fetch_active_accounts(access_token, org, raise_lost=True)
+        contacts = fetch_contacts(access_token, org, raise_lost=True)
+    except AccessLost:
+        if _after_refusal(entity_id, access_token, org):
+            return {"accounts": None, "contacts": None, "reconnect": True}
+        return {"accounts": None, "contacts": None}
     from minty_db.models import Entity
 
     if Entity.objects.filter(id=entity_id, setup_mode="xero", xero_matching="change").exists():

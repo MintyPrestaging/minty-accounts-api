@@ -90,7 +90,9 @@ def internal_xero_sync(request: HttpRequest) -> HttpResponse:
     The caller's 60-second assertion is scoped ``xero-sync``; the company is its ``entity_id``. 200
     ``{"accounts": counts | null, "contacts": counts | null}`` - null when Xero could not be asked
     for that half (nothing changed); 409 ``{"error", "reconnect": true}`` when there is no usable
-    token; 401 for a bad assertion. It only reads Xero (owner's decisions doc C2, 2026-11-19).
+    token, or Xero refused the sync (403) and no longer lists the organisation - the company is then
+    marked disconnected (2026-12-24); 401 for a bad assertion. It only reads Xero (owner's decisions
+    doc C2, 2026-11-19).
 
     A body ``{"throttle": true}`` - opening a Settings page - skips the read when the company's
     contacts were read under 2 minutes ago (``read_recently``): 200 ``{"accounts": null,
@@ -116,7 +118,11 @@ def internal_xero_sync(request: HttpRequest) -> HttpResponse:
         logger.info("internal xero sync: company %s read under 2 minutes ago; skipped", entity_id)
         return JsonResponse({"accounts": None, "contacts": None, "skipped": True})
     access_token, xero_org_id = token
-    return JsonResponse(sync_company(entity_id, access_token, xero_org_id))
+    result = sync_company(entity_id, access_token, xero_org_id)
+    if result.pop("reconnect", False):
+        # Xero refused the sync and no longer lists the organisation (2026-12-24): marked disconnected.
+        return logged(JsonResponse({"error": "Xero needs to be connected again.", "reconnect": True}, status=409))
+    return JsonResponse(result)
 
 
 def _wants_throttle(request: HttpRequest) -> bool:
