@@ -66,7 +66,10 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    page's 3-minute countdown starts again. Failed tries carry across
    resends (`email_otp.attempts`); at 5 the address is locked for **15 minutes** (429), anchored
    to the row's `created_at`. A code whose email fails to send is rolled back and the request
-   answers 400, so the person can retry at once. Codes are stored in werkzeug's `pbkdf2:sha256`
+   answers **503 with `action: "use_xero"`** (hotfix, 2026-12-24; it was a plain 400), so the person
+   can retry at once - and minty-web's `/login` turns that answer into a popup, "Log in with OTP is
+   unavailable", whose Log in with Xero is the Xero sign-in (sign-up and invitations still show the
+   sentence under the form). Every other refusal carries no `action`. Codes are stored in werkzeug's `pbkdf2:sha256`
    format.
 2. `POST /auth/email/verify-code` - a correct code (single use: only the request that stamps
    `verified_at` gets through) either signs the existing person in, or - for a new address that

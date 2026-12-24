@@ -394,7 +394,7 @@ Everything that used Flask's session cookie, moved in one release (everyone sign
 
 **Signing in by code** (`hub/email_signin.py`, Flask's rules): 3-minute codes (2026-12-08), 60 s resend cooldown, a resend replaces the earlier code,
 5 tries then a 15-minute lock carried across resends, login mode refuses an unknown address, a
-failed send is rolled back. Codes keep werkzeug's `pbkdf2:sha256` format, so a code either side
+failed send is rolled back (503, `action: "use_xero"`, since 2026-12-24). Codes keep werkzeug's `pbkdf2:sha256` format, so a code either side
 issued verifies on the other. Sign-up makes the account and its Terms agreement in one transaction.
 
 **Gaps fixed in the move (owner, 2026-11-06):**

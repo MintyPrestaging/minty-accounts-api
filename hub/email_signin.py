@@ -5,8 +5,9 @@
    minutes, with a 60 s resend cooldown; a new code replaces the earlier one at once. Failed tries
    carry across resends; at 5 the address is locked for 15 minutes. In login mode an unknown
    address is refused (404, ``action: "signup"``: the page asks and Continue opens the sign-up)
-   before a code goes out. A code whose email fails to send is rolled back (400) so the person can
-   retry at once.
+   before a code goes out. A code whose email fails to send is rolled back so the person can
+   retry at once, and refused 503 with ``action: "use_xero"`` (hotfix, 2026-12-24): the sign-in
+   page then says log in with OTP is unavailable and offers Xero.
 2. ``POST /auth/email/verify-code`` ``{email, code, invite?, first_name?, last_name?, next?,
    terms_accepted?, terms_version?}``: signs an existing person in, or makes the account for a new
    address that came with a name (with its Terms agreement in the same transaction). The answer
@@ -67,6 +68,7 @@ SOURCE_SIGNUP_XERO = "signup_xero"
 PBKDF2_ITERATIONS = 600_000
 NOT_SIGNED_UP = "You haven't signed up yet. Click Continue to start sign-up."
 ALREADY_SIGNED_UP = "You already have an account. Log in instead."
+SEND_FAILED = "I couldn't send your sign-in code just now. Mind trying again in a moment?"
 XERO_SIGNUP_SALT = "xero-signup"
 XERO_SIGNUP_MAX_AGE = 10 * 60
 XERO_SIGNUP_GONE = "That Xero sign-in has timed out. Log in with Xero again to continue."
@@ -153,7 +155,7 @@ def request_email_otp(email: str) -> tuple[bool, str | None]:
     except _SendFailed as failed:
         # After the rollback: the job_error row must not go with the code's.
         record_job_error("email_sign_in_code", failed.__cause__ or failed)
-        return False, "I couldn't send your sign-in code just now. Mind trying again in a moment?"
+        return False, SEND_FAILED
     return True, None
 
 
@@ -292,6 +294,9 @@ def email_request_code(request: HttpRequest) -> HttpResponse:
     if (invite := _text(data, "invite")) and (problem := invitations.invite_error_for_email(invite, email)):
         return _error(request, problem, 400)
     ok, error = request_email_otp(email)
+    if not ok and error == SEND_FAILED:
+        # The mail did not go: the page says OTP is unavailable and offers Xero (2026-12-24).
+        return _answer(request, {"status": "error", "message": SEND_FAILED, "action": "use_xero"}, 503)
     if not ok:
         return _error(request, error or "Could not send a code.", 400)
     return _answer(request, {"status": "success", "message": "A code has been sent to your email."})
