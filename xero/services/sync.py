@@ -181,18 +181,43 @@ def contact_by_id(access_token: str, org, guid: str) -> dict | None:
     return found[0] if found else None
 
 
+def _mark_archived_copy(entity_id, org, row, found: dict) -> None:
+    """The linked contact's copy (``xero_contact``) reads ARCHIVED - made and linked when it has none.
+    Xero's list leaves archived contacts out, so this by-id answer is the only place the sync sees it;
+    once Xero lists it again, ``_copy_contacts`` sets it back to ACTIVE."""
+    from minty_db.models import XeroContact
+    from minty_db.models import XeroContactSync as Contact
+
+    copy, made = XeroContact.objects.get_or_create(
+        entity_id=entity_id, xero_org_id=str(org), xero_guid=row.xero_contact_id,
+        defaults={"name": _trunc(found.get("Name") or row.name, 255) or row.name, "status": "ARCHIVED",
+                  "synced_at": timezone.now()})
+    if not made and copy.status != "ARCHIVED":
+        copy.status, copy.synced_at = "ARCHIVED", timezone.now()
+        copy.save(update_fields=["status", "synced_at"])
+    if row.xero_contact_link_id != copy.id:
+        Contact.objects.filter(id=row.id).update(xero_contact_link_id=copy.id)
+    logger.info("xero sync: company %s contact %s is archived in Xero; off Petty Cash's picker", entity_id, row.id)
+
+
 def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) -> int:
     """Each linked contact Xero's list no longer has, asked for by id: one Xero merged follows the
     contact Xero kept (``merge.relink_contact``, ``merged_in_xero``). Returns how many followed."""
+    from minty_db.models import XeroContact
     from minty_db.models import XeroContactSync as Contact
 
     from xero.services import merge
 
     listed = {c.get("ContactID") for c in contacts if c.get("ContactID")}
+    # one already noted archived (``_mark_archived_copy``) isn't asked again: it stays out of Xero's list
+    # for good, and asking each run spent the allowance below on the same names (2026-12-24)
+    noted = XeroContact.objects.filter(entity_id=entity_id, xero_org_id=str(org), status="ARCHIVED",
+                                       xero_guid=models.OuterRef("xero_contact_id"))
     missing = list(Contact.objects.filter(entity_id=entity_id, xero_org_id=str(org), record_status="active",
                                           merged_into__isnull=True)
                    .exclude(xero_contact_id__isnull=True).exclude(xero_contact_id="")
-                   .exclude(xero_contact_id__in=listed).order_by("name", "id")[:FOLLOW_MERGES_PER_RUN + 1])
+                   .exclude(xero_contact_id__in=listed).exclude(models.Exists(noted))
+                   .order_by("name", "id")[:FOLLOW_MERGES_PER_RUN + 1])
     if len(missing) > FOLLOW_MERGES_PER_RUN:
         logger.info("xero sync: company %s has more than %s contacts gone from Xero's list; the rest next sync",
                     entity_id, FOLLOW_MERGES_PER_RUN)
@@ -210,7 +235,12 @@ def follow_xero_merges(entity_id, access_token: str, org, contacts: list[dict]) 
             break
         target = str((found or {}).get("MergedToContactID") or "").strip()
         if not target or target == row.xero_contact_id:
-            continue  # archived with no merge, or gone: publish asks (C4)
+            # archived with no merge, or gone: publish refuses it (the user, 2026-12-11). Archived is
+            # noted on the copy so Petty Cash's picker leaves it out (TESTING, 2026-12-24); Minty's row
+            # stays active - a Minty-archived one would be brought back at publish
+            if found is not None and str(found.get("ContactStatus") or "").strip().upper() == "ARCHIVED":
+                _mark_archived_copy(entity_id, org, row, found)
+            continue
         try:
             merge.relink_contact(entity_id, row.id, target, None, reason="merged_in_xero")
             followed += 1

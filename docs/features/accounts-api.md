@@ -800,7 +800,7 @@ contacts step and its Try again that also refused one were removed by the user, 
   (`bill_text.refresh_contacts`); `contact_change_log.after_name` is Xero's name.
 - **A connect's sync never deletes a merged-away contact** (2026-11-27): `connect.background_sync` drops
   only unmerged contacts Xero no longer lists and nothing uses - a merged row is the record of its merge.
-  - One archived with no merge is left for publish (C4). The sync's contact counts carry
+  - One archived with no merge is left for publish (C4), and noted on its copy: `xero_contact.status` = `ARCHIVED` (made and linked when it had none; `_mark_archived_copy`, 2026-12-24, TESTING: an archived "24 Locks" stayed in Petty Cash's picker). Xero's list leaves archived contacts out, so that by-id answer is the only place the sync sees it; once Xero lists it again, `_copy_contacts` sets it back to `ACTIVE`. Minty's row stays `active` (a Minty-archived row would be brought back at publish). A contact already noted archived is not asked for again at later syncs (it stays out of Xero's list for good; asking each run spent the 25-a-run allowance on the same names, and merges past them waited). The sync's contact counts carry
     `followed_merges`.
 - **The sync keeps merged rows**: `apply_accounts` never touches a row with `merged_into_id` (it used to
   delete a merged-away Xero account Xero dropped, and its log with it).

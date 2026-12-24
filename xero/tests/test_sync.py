@@ -768,6 +768,49 @@ def test_a_contact_xero_merged_is_followed_at_the_next_sync(company, xero):
     assert sorted(a for a, _ in xero.asked if a.startswith("c-")) == ["c-abc-old", "c-gone", "c-old"]
 
 
+def test_a_contact_archived_in_xero_is_marked_on_its_copy_and_restored_when_xero_lists_it_again(company, xero):
+    """The by-id answer for a linked contact Xero's list left out says ARCHIVED with no merge: its copy
+    (xero_contact) records it, so Petty Cash's picker can leave it out (TESTING, 2026-12-24: "24 Locks"
+    stayed offered). Minty's row stays active - publish refuses it (the user, 2026-12-11), and a
+    Minty-archived row would be brought back there. Restored in Xero, the list carries it again and
+    the copy reads ACTIVE."""
+    from minty_db.models import XeroContact
+
+    copy = XeroContact.objects.create(entity_id=company.id, xero_org_id=TENANT, xero_guid="c-locks",
+                                      name="24 Locks", status="ACTIVE")
+    locks = XeroContactSync.objects.create(entity_id=company.id, name="24 Locks", xero_contact_id="c-locks",
+                                           xero_org_id=TENANT, xero_contact_link_id=copy.id)
+    bare = XeroContactSync.objects.create(entity_id=company.id, name="No Copy Co", xero_contact_id="c-bare",
+                                          xero_org_id=TENANT)
+    xero.accounts = [acct("a-1", "429", "General")]
+    xero.contact_pages = [[]]
+    xero.by_id = {"c-locks": {"ContactID": "c-locks", "Name": "24 Locks", "ContactStatus": "ARCHIVED"},
+                  "c-bare": {"ContactID": "c-bare", "Name": "No Copy Co", "ContactStatus": "ARCHIVED"}}
+
+    _run(company)
+
+    copy.refresh_from_db()
+    assert copy.status == "ARCHIVED"
+    locks.refresh_from_db()
+    assert locks.record_status == "active"
+    bare.refresh_from_db()
+    made = XeroContact.objects.get(entity_id=company.id, xero_guid="c-bare")
+    assert (made.status, made.name, bare.xero_contact_link_id, bare.record_status) == (
+        "ARCHIVED", "No Copy Co", made.id, "active")
+
+    # the next sync asks Xero nothing about them: an archived contact stays out of Xero's list for good,
+    # and asking again each run spent the 25-a-run allowance on the same names (merges past them waited)
+    xero.asked.clear()
+    _run(company)
+    assert [a for a, _ in xero.asked if a.startswith("c-")] == []
+
+    xero.contact_pages = [[{"ContactID": "c-locks", "Name": "24 Locks", "ContactStatus": "ACTIVE"}]]
+    _run(company)
+
+    copy.refresh_from_db()
+    assert copy.status == "ACTIVE"
+
+
 def test_a_contact_merged_while_the_run_goes_is_skipped_quietly_and_not_asked_for(company, xero, monkeypatch,
                                                                                    caplog):
     """2026-12-22 (logs of 12-16): the list of contacts gone from Xero is made once; one merged before
