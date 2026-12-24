@@ -21,6 +21,7 @@ from minty_db.models import (
 )
 
 from core import subscription_client
+from hub import entities as entities_module
 from hub.tests.test_public_and_transport import make_user, token
 
 URL = "/api/me/entities"
@@ -81,7 +82,8 @@ def test_the_list_is_the_persons_own_setup_first_then_most_recently_opened(db, c
     assert len(subscriptions["asked"]) == 1  # one question for the whole list
 
 
-def test_an_entry_carries_every_field(db, catalogue, subscriptions):
+def test_an_entry_carries_every_field(db, catalogue, subscriptions, monkeypatch):
+    monkeypatch.setattr(entities_module, "_now", lambda: datetime(2026, 12, 24, 2, 0, tzinfo=UTC))
     me = make_user()
     opener = make_user("cass@test.com")
     opened = datetime(2026, 11, 5, 16, 30, tzinfo=UTC)
@@ -96,6 +98,7 @@ def test_an_entry_carries_every_field(db, catalogue, subscriptions):
     assert entry == {"id": str(entity.id), "name": "Acme", "status": "connected", "modules": ["PETTY_CASH"],
                      "trial_modules": [], "trial_module_names": [], "last_accessed_at": "2026-11-05T16:30:00+00:00",
                      "last_accessed_by": "Olive Owner", "role": "cashier", "trial_ends_on": None,
+                     "company_today": "2026-12-24",
                      "payment_failed": False, "archived_at": None, "xero_org_name": None,
                      "can_set_up": True, "setup_contact": None,
                      "created_at": "2026-01-02T03:04:00+00:00", "last_viewed_at": "2026-12-01T09:00:00+00:00",
@@ -254,6 +257,17 @@ def test_the_trial_end_is_the_earliest_on_the_companys_own_calendar(db, catalogu
     }
     ends = {e["name"]: e["trial_ends_on"] for e in get(me).json()["entities"]}
     assert ends == {"HK": "2026-12-01", "NY": "2026-11-30"}
+
+
+def test_today_is_the_companys_own_day_too(db, catalogue, subscriptions, monkeypatch):
+    """The user, 2026-12-24: the countdown counts on the company's calendar at both ends - 02:00 UTC on
+    24 December is still 23 December in New York, so a New York company's today is the 23rd."""
+    monkeypatch.setattr(entities_module, "_now", lambda: datetime(2026, 12, 24, 2, 0, tzinfo=UTC))
+    me = make_user()
+    company("HK", modules=("PETTY_CASH",), catalogue=catalogue, member=me)
+    company("NY", modules=("PETTY_CASH",), zone="America/New_York", catalogue=catalogue, member=me)
+    today = {e["name"]: e["company_today"] for e in get(me).json()["entities"]}
+    assert today == {"HK": "2026-12-24", "NY": "2026-12-23"}
 
 
 def test_a_failed_payment_flags_the_company(db, catalogue, subscriptions):

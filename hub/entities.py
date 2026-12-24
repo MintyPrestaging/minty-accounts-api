@@ -7,7 +7,8 @@ company, entering those they hold no membership on read-only. Each entry: ``id``
 ``status``, ``modules`` (switched on - fail closed: on only where the company's map row says so),
 ``trial_modules`` / ``trial_module_names`` (on a free trial, among ``modules``),
 ``last_accessed_at`` (ISO, UTC), ``last_accessed_by``, ``role`` (the caller's own, or
-``superadmin``), ``trial_ends_on`` (the earliest trial end, on the company's calendar) and
+``superadmin``), ``trial_ends_on`` (the earliest trial end, on the company's calendar),
+``company_today`` (today on the company's calendar, for the countdown - the user, 2026-12-24) and
 ``payment_failed``, ``archived_at`` (ISO, UTC; ``None`` = active), ``created_at`` (ISO, UTC) and
 ``last_viewed_at`` - the caller's OWN last visit (``entity_view``, ISO UTC; ``None`` = never), for
 minty-web's "Last viewed" sort (owner, 2026-12-08), unlike ``last_accessed_at``, anyone's - and
@@ -84,6 +85,11 @@ def _display_names(codes: set[str]) -> dict[str, str]:
             EntityFunction.objects.filter(function_code__in=codes).values_list("function_code", "function_name")}
 
 
+def _now() -> datetime:
+    """Now, in one place so a test can set it."""
+    return datetime.now(UTC)
+
+
 def _company_day(iso: str, zone_name: str | None) -> str:
     """An instant as the day on the company's calendar (``entities.timezone``, else Hong Kong)."""
     instant = datetime.fromisoformat(iso)
@@ -144,6 +150,7 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
     labels = _display_names({code for flags in attention.values() for code in (flags.get("trials") or {})})
 
     entries = []
+    now = _now().isoformat()
     for row in rows:
         on = modules.get(str(row.id), set())
         flags = attention.get(str(row.id)) or {}
@@ -168,6 +175,9 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "role": str(role) if role else SystemRole.SUPERADMIN.value,
             "trial_ends_on": _company_day(min(trials.values(), key=datetime.fromisoformat), row.timezone)
             if trials else None,
+            # The countdown counts on the company's calendar at both ends (the user, 2026-12-24): its
+            # today beside its trial end, never the browser's.
+            "company_today": _company_day(now, row.timezone),
             "payment_failed": bool(flags.get("payment_failed")),
             "archived_at": gone.isoformat() if gone else None,
             # minty-web's Xero badge (2026-11-16): connected companies only - a disconnected one keeps its
