@@ -19,6 +19,7 @@ on:
         options:
           - minty-web
           - minty-payment-request-web
+          - minty-onboarding-web
       ref:
         description: "The branch of the other six repos"
         type: string

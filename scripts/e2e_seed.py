@@ -7,8 +7,8 @@ Moved from ``Minty/scripts/e2e_seed.py`` on 2026-11-06 (the Flask retirement, Ph
 rewritten on minty-db's models; what it does to the database is unchanged.
 
 Idempotent and narrow: it only ever touches rows it created - the users ``e2e@minty.test`` and
-``e2e-terms@minty.test``, the companies ``E2E Petty Cash Shop`` and ``E2E Subscription Shop`` and
-those companies' reports, mappings and subscription rows. Everything else is left alone.
+``e2e-terms@minty.test``, the companies ``E2E Petty Cash Shop``, ``E2E Subscription Shop`` and
+``E2E Onboarding Shop`` and those companies' reports, mappings and subscription rows. Everything else is left alone.
 
 Each run:
 
@@ -29,7 +29,12 @@ Each run:
   user as admin) and resets it every run: both modules OFF and no subscription rows at all
   (module rows, consent, billing groups, transfers, audit) - so minty-web's live-API specs can
   start a card-free trial on a module the company has never held. The Petty Cash shop keeps
-  both modules ON for the other suites and its subscription rows are never touched here.
+  both modules ON for the other suites and its subscription rows are never touched here;
+* creates a THIRD company for minty-onboarding-web's suite (``E2E Onboarding Shop``,
+  ``e2e-terms@minty.test`` as its only admin: the onboarding API owes Terms too) and resets it
+  every run to a company mid-wizard: status ``onboarding``, saved step 2, no Xero organisation,
+  both modules off, no subscription rows and no reports. Its specs write to it and ``walk.spec``
+  finalizes it, which is why it is nobody else's.
 
 One transaction: a run either completes or changes nothing.
 """
@@ -52,6 +57,9 @@ E2E_EMAIL = "e2e@minty.test"
 E2E_TERMS_EMAIL = "e2e-terms@minty.test"
 E2E_ENTITY_NAME = "E2E Petty Cash Shop"
 E2E_SUBSCRIPTION_ENTITY_NAME = "E2E Subscription Shop"
+E2E_ONBOARDING_ENTITY_NAME = "E2E Onboarding Shop"
+#: Where the onboarding shop's wizard resumes: past the company details, before Xero.
+E2E_ONBOARDING_STEP = 2
 #: Flask's ``SOURCE_GATE``: the agreement recorded as given at the post-sign-in gate.
 SOURCE_GATE = "gate"
 #: HKD's notes and coins, largest first (Flask's seed's list).
@@ -271,11 +279,8 @@ def _modules(entity, user, functions, *, enabled: bool) -> None:
             rows.filter(is_enabled=True).update(is_enabled=False, disabled_at=now, updated_at=Now())
 
 
-def _reset_subscription_shop(user, hkd, functions):
-    """The company minty-web's live subscription journeys run against, reset to "never held
-    anything": both modules off, no subscription rows. Its own company, not the Petty Cash shop:
-    a module already on is not trial-eligible. The user's account-level rows (Stripe customer,
-    billing accounts, cards) are left alone - a card-free trial needs none of them."""
+def _wipe_subscriptions(entity) -> None:
+    """The company's subscription rows (module rows, consent, billing groups, transfers, audit)."""
     from django.db import connection
     from minty_db.models import (
         EntityBillingConsent,
@@ -285,8 +290,6 @@ def _reset_subscription_shop(user, hkd, functions):
         SubscriptionTransfer,
     )
 
-    entity = _entity(E2E_SUBSCRIPTION_ENTITY_NAME, hkd)
-    _admin(user, entity)
     # entity_billing_consent is append-only in the database (minty-db v0.29): a dev reset clears
     # its test company's rows only inside a transaction that says so (``seed`` runs in one).
     if connection.vendor == "postgresql":  # SQLite (the CI's no-Postgres run) has no trigger
@@ -295,6 +298,33 @@ def _reset_subscription_shop(user, hkd, functions):
     for model in (SubscriptionTransfer, SubscriptionAuditLog, EntityBillingConsent, EntityBillingGroup,
                   EntityModuleSubscription):
         model.objects.filter(entity_id=entity.id).delete()
+
+
+def _reset_subscription_shop(user, hkd, functions):
+    """The company minty-web's live subscription journeys run against, reset to "never held
+    anything": both modules off, no subscription rows. Its own company, not the Petty Cash shop:
+    a module already on is not trial-eligible. The user's account-level rows (Stripe customer,
+    billing accounts, cards) are left alone - a card-free trial needs none of them."""
+    entity = _entity(E2E_SUBSCRIPTION_ENTITY_NAME, hkd)
+    _admin(user, entity)
+    _wipe_subscriptions(entity)
+    _modules(entity, user, functions, enabled=False)
+    return entity
+
+
+def _reset_onboarding_shop(user, hkd, functions):
+    """The company minty-onboarding-web's suite runs against, put back mid-wizard: status
+    ``onboarding`` at step 2, no Xero organisation, modules off, no subscription rows (a finalize
+    starts a trial per enabled module) and no reports (the opening balance is a draft report).
+    Sales methods are left: the wizard reconciles them on every run."""
+    entity = _entity(E2E_ONBOARDING_ENTITY_NAME, hkd)
+    _admin(user, entity)
+    entity.status = "onboarding"
+    entity.onboarding_saved_step = E2E_ONBOARDING_STEP
+    entity.xero_org_id = None
+    entity.save(update_fields=["status", "onboarding_saved_step", "xero_org_id"])
+    _wipe_subscriptions(entity)
+    _wipe_reports(entity)
     _modules(entity, user, functions, enabled=False)
     return entity
 
@@ -337,11 +367,13 @@ def seed(password: str) -> dict[str, str]:
         _replace_sales_methods(entity, ["Visa", "Alipay"], ["Foodpanda"])
 
         subscription_shop = _reset_subscription_shop(user, hkd, (petty, bill))
+        onboarding_shop = _reset_onboarding_shop(terms_user, hkd, (petty, bill))
 
     print(f"user    {user.id}  {E2E_EMAIL}  (Terms NOT accepted, never accept on it)")
     print(f"user    {terms_user.id}  {E2E_TERMS_EMAIL}  (Terms accepted; the journeys sign in as it)")
     print(f"entity  {entity.id}  {E2E_ENTITY_NAME}  (reports wiped: {wiped})")
     print(f"entity  {subscription_shop.id}  {E2E_SUBSCRIPTION_ENTITY_NAME}  (modules off, subscription rows wiped)")
+    print(f"entity  {onboarding_shop.id}  {E2E_ONBOARDING_ENTITY_NAME}  (onboarding, step {E2E_ONBOARDING_STEP})")
     return {
         "E2E_MINTY_USER": str(user.id),
         "E2E_MINTY_ENTITY": str(entity.id),
@@ -349,6 +381,7 @@ def seed(password: str) -> dict[str, str]:
         "E2E_MINTY_EMAIL": E2E_EMAIL,
         "E2E_MINTY_TERMS_USER": str(terms_user.id),
         "E2E_MINTY_TERMS_EMAIL": E2E_TERMS_EMAIL,
+        "E2E_MINTY_ONBOARDING_ENTITY": str(onboarding_shop.id),
     }
 
 

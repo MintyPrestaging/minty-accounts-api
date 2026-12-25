@@ -160,6 +160,37 @@ def test_print_emits_the_env_block(monkeypatch, capsys):
     assert [line.split("=", 1)[0] for line in exports] == [
         "export E2E_MINTY_USER", "export E2E_MINTY_ENTITY", "export E2E_MINTY_SUBSCRIPTION_ENTITY",
         "export E2E_MINTY_EMAIL", "export E2E_MINTY_TERMS_USER", "export E2E_MINTY_TERMS_EMAIL",
-        "export E2E_MINTY_PASSWORD"]
+        "export E2E_MINTY_ONBOARDING_ENTITY", "export E2E_MINTY_PASSWORD"]
     assert "export E2E_MINTY_PASSWORD=<the value you seeded with>" in exports
     assert "pw" not in [line.split("=", 1)[1] for line in exports]
+
+
+def test_the_onboarding_shop_is_disposable_and_reset_every_run():
+    """minty-onboarding-web's suite writes to its entity and walk.spec FINALIZES it (a trial per
+    enabled module, status off ``onboarding``): its own company, put back to step 2 every run."""
+    from minty_db.models import Entity
+
+    first = e2e_seed.seed("pw")
+    shop = first["E2E_MINTY_ONBOARDING_ENTITY"]
+    assert shop not in (first["E2E_MINTY_ENTITY"], first["E2E_MINTY_SUBSCRIPTION_ENTITY"])
+    row = Entity.objects.get(id=shop)
+    assert (row.name, row.status, row.onboarding_saved_step, row.xero_org_id) == (
+        "E2E Onboarding Shop", "onboarding", 2, None)
+    # the onboarding API owes Terms like the hub, so the suite signs in as the account that holds them
+    assert {(str(m.user_id), m.role, m.approved) for m in UserEntity.objects.filter(entity_id=shop)} == {
+        (first["E2E_MINTY_TERMS_USER"], "admin", True)}
+    assert _enabled(shop) == {"PETTY_CASH": False, "PAYMENT_REQUEST": False}
+
+    # what a walk leaves behind: finalized, a trial, a draft opening balance
+    Entity.objects.filter(id=shop).update(status="disconnected", onboarding_saved_step=9, xero_org_id="org-2")
+    EntityFunctionMap.objects.filter(entity_id=shop).update(is_enabled=True)
+    EntityModuleSubscription.objects.create(entity_id=shop, function_code="PETTY_CASH", phase="trial")
+    Report.objects.create(id=uuid.uuid4(), entity_id=shop, transaction_date=date(2026, 12, 25))
+
+    assert e2e_seed.seed("pw") == first
+    row = Entity.objects.get(id=shop)
+    assert (row.status, row.onboarding_saved_step, row.xero_org_id) == ("onboarding", 2, None)
+    assert _enabled(shop) == {"PETTY_CASH": False, "PAYMENT_REQUEST": False}
+    assert not EntityModuleSubscription.objects.filter(entity_id=shop).exists()
+    assert not Report.objects.filter(entity_id=shop).exists()
+    assert Entity.objects.filter(name="E2E Onboarding Shop").count() == 1
