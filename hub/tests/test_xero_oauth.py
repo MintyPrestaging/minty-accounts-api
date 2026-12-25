@@ -386,7 +386,7 @@ def test_signing_in_with_xero_signs_in_the_owner_of_that_address_and_keeps_the_t
     resp = callback(client, state_of(client.get("/xero_auth")))
     assert resp["Location"] == "/entity"
     assert client.session["user_id"] == str(owner.id)
-    assert flashes(client) == [("success", "You're signed in with Xero.")]
+    assert flashes(client) == []
     assert xero.posts[0] == {"grant_type": "authorization_code", "code": "code-1",
                              "redirect_uri": "https://accounts-api.test/callback"}
     row = UserToken.objects.get(user_id=owner.id)
@@ -403,7 +403,7 @@ def test_a_stale_flash_is_drained_and_next_after_login_kept(shop, xero):
     session.save()
     resp = callback(client, state)
     assert resp["Location"] == "/entity/abc/dashboard"
-    assert flashes(client) == [("success", "You're signed in with Xero.")]
+    assert flashes(client) == []
 
 
 HUB = "http://localhost:3000"
@@ -593,7 +593,7 @@ def test_an_existing_person_invited_into_a_live_company_lands_on_the_list(shop, 
     xero.email = "invitee@test.com"
     client = Client()
     resp = callback(client, state_of(client.get("/xero_auth", {"invite": "inv-1"})))
-    assert resp["Location"] == "/entity" and "Invitation accepted" in said(client)
+    assert resp["Location"] == "/entity" and flashes(client) == []
     assert UserEntity.objects.filter(user_id=person.id, entity_id=shop["old"].id, approved=True).exists()
 
 
@@ -993,7 +993,7 @@ def test_a_terms_change_mid_connect_does_not_lose_the_connect(shop, xero):
 def test_cancelling_on_xeros_screen(shop, xero):
     client = signed_in(shop["owner"])
     resp = callback(client, connect_flow(client, shop["entity"]), error="access_denied")
-    assert resp["Location"] == "/entity" and flashes(client) == [("success", "Your new petty cash entity is ready!")]
+    assert resp["Location"] == "/entity" and flashes(client) == []
     resp = callback(client, connect_flow(client, shop["entity"], **{"from": "onboarding"}), error="access_denied")
     assert onboarding_answer(resp) == {"xero": "cancelled", "step": "3"}
     assert xero.posts == []

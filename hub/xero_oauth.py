@@ -553,14 +553,12 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
                                                       email=invitation.email if invitation else None))
         _login(request, user)
         logger.info("Xero login: user %s accepted invite to entity %s.", user.id, entity_id_accepted)
-        flash(request, "Invitation accepted — welcome aboard!", "success")
         return HttpResponseRedirect(landing_after_accept())
 
     _login(request, user)
-    # Whatever a pre-sign-in request left queued ("couldn't find that one") would toast beside
-    # the welcome.
+    # Whatever a pre-sign-in request left queued ("couldn't find that one") would otherwise toast
+    # on the list; landing there says the sign-in worked, so no toast of its own (the user, 2026-12-25).
     drain_flashes(request)
-    flash(request, "You're signed in with Xero.", "success")
     return HttpResponseRedirect(safe_next(request.session.pop("next_after_login", None), "/entity"))
 
 
@@ -577,7 +575,6 @@ def _connect(request: HttpRequest, code, error, from_onboarding: bool, entity_id
             return _onboarding_xero_return(request, False)
         # Declining leaves the company as it was: live without an organisation is 'disconnected'.
         logger.info("Xero connect cancelled/denied for entity '%s': %s", entity_id, error)
-        flash(request, "Your new petty cash entity is ready!", "success")
         return _to_list()
 
     grant = connect.exchange_code(code)
