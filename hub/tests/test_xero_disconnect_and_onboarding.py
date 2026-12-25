@@ -310,7 +310,9 @@ def modules(person, company, **body):
     return onboard("post", "/api/onboarding/modules", person, {"entity_id": str(company.id), **body})
 
 
-def test_module_selection_turns_the_chosen_modules_on_the_rest_off_and_records_who(wizard):
+def test_module_selection_records_the_choice_and_switches_nothing_on(wizard):
+    """The user, 2026-12-25: the module step keeps the choice (``settings_json.chosen``); a module is
+    switched on only when All Set starts its trial (minty-subscription-api)."""
     admin, company = wizard
     first = modules(admin, company, modules=["PAYMENT_REQUEST"])
     assert first.status_code == 200, first.json()
@@ -321,8 +323,33 @@ def test_module_selection_turns_the_chosen_modules_on_the_rest_off_and_records_w
                                                                               "PAYMENT_REQUEST": False}
     rows = EntityFunctionMap.objects.filter(entity_id=company.id)
     assert {r.created_by for r in rows} == {admin.id} and rows.count() == 2
-    off = rows.get(is_enabled=False)
-    assert off.disabled_at is not None
+    assert not rows.filter(is_enabled=True).exists()
+    chosen = {r.entity_function.function_code: (r.settings_json or {}).get("chosen") for r in rows}
+    assert chosen == {"PETTY_CASH": True, "PAYMENT_REQUEST": False}
+
+
+def test_a_module_switched_on_the_old_way_is_switched_off_and_kept_as_chosen(wizard):
+    admin, company = wizard
+    from django.utils import timezone
+
+    petty = EntityFunction.objects.get(function_code="PETTY_CASH")
+    EntityFunctionMap.objects.create(entity_id=company.id, entity_function_id=petty.id, is_enabled=True,
+                                     enabled_at=timezone.now(), settings_json={"kept": 1})
+    assert modules(admin, company, modules=["PETTY_CASH"]).status_code == 200
+    row = EntityFunctionMap.objects.get(entity_id=company.id, entity_function_id=petty.id)
+    assert (row.is_enabled, row.settings_json) == (False, {"kept": 1, "chosen": True})
+    assert row.disabled_at is not None
+
+
+def test_a_company_past_onboarding_cannot_switch_modules_here(wizard):
+    """Security, 2026-12-25: this route once switched a live company's modules on with nothing
+    behind them; past onboarding, modules change in minty-web's Module & Subscription."""
+    admin, company = wizard
+    Entity.objects.filter(id=company.id).update(status="connected", business_type="fnb")
+    resp = modules(admin, company, modules=["PETTY_CASH", "PAYMENT_REQUEST"])
+    assert resp.status_code == 409
+    assert resp.json() == {"error": "This entity has finished setup, so its modules change under Module & Subscription."}
+    assert not EntityFunctionMap.objects.filter(entity_id=company.id).exists()
 
 
 @pytest.mark.parametrize("body, sentence", [

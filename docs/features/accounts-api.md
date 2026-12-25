@@ -387,8 +387,15 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   - Flask's onboarding door applies: any valid token, 401 `{"error": "Unauthorized"}`, and CORS for
     the onboarding app with `GET, POST, PUT, OPTIONS`.
   - The answers use Flask's words.
-  - **Modules:** the chosen modules on and the rest off, recording who chose. Only an **approved**
-    member may choose. Flask took any membership row; this is tightened on purpose.
+  - **Modules:** the choice is kept in each module's `entity_function_map` row
+    (`settings_json.chosen`), recording who chose; nothing is switched on - All Set's trial start
+    (minty-subscription-api `/api/onboarding/trials/start`) switches each chosen module on (the user,
+    2026-12-25; Flask switched them on here, so a company left mid-onboarding showed both modules
+    on). A module switched on the old way is switched off again. Only while the company is
+    `onboarding`: past it the route answers 409 (security, 2026-12-25 - it once let any approved
+    member of a live company switch modules on with nothing behind them); modules then change in
+    minty-web's Module & Subscription. Only an **approved** member may choose. Flask took any
+    membership row; this is tightened on purpose.
   - **Invitations:** list, send, resend and cancel.
   - **Disconnect:** onboarding's own. The company stays `onboarding`, and its synced lists are kept
     (owner, 2026-11-06).

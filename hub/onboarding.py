@@ -10,8 +10,9 @@ minty-subscription-api's "invite an admin" forwards to ``/invite``.
   Each route then checks the company it is given, by permission - and, while it is still onboarding,
   that the caller is the person who started it (its subscriber) or a superuser (owner, 2026-12-08).
 - ``POST /api/onboarding/modules`` ``{entity_id, modules: [...]}`` (or the older ``module``):
-  the chosen modules on and the others off, one ``entity_function_map`` row each. It answers
-  ``{"modules": {code: bool}}``. Only an approved member may choose; Flask accepted any membership
+  the choice kept in each module's ``entity_function_map`` row (``settings_json.chosen``), nothing
+  switched on - All Set's trial start does that (the user, 2026-12-25); only while the company is
+  onboarding, else 409. It answers ``{"modules": {code: bool}}`` (the choice). Only an approved member may choose; Flask accepted any membership
   row, approved or not (tightened here on purpose).
 - ``GET`` / ``POST /api/onboarding/invite``, ``POST /invite/resend`` and ``/invite/cancel``: the
   invitations (``hub/invitations.py``), with Flask's onboarding sentences.
@@ -107,34 +108,51 @@ def _may(user_id: str, permission: Permission, entity_id) -> bool:
 # ---- modules ----------------------------------------------------------------------------------
 
 
+#: Where the module step keeps a choice: ``entity_function_map.settings_json``'s ``chosen`` (the user,
+#: 2026-12-25 - no schema change). ``is_enabled`` stays off until All Set starts the module's trial
+#: (minty-subscription-api ``start_trials_for_enabled_modules``), so a company left mid-onboarding has
+#: nothing switched on.
+CHOSEN = "chosen"
+FINISHED_SETUP = "This entity has finished setup, so its modules change under Module & Subscription."
+
+
 def _module_state(entity_id: str) -> dict[str, bool]:
+    """Each module's choice: ``settings_json.chosen``, or switched on (a choice made before 2026-12-25)."""
     catalogue = {str(fn.id): fn.function_code for fn in EntityFunction.objects.filter(function_code__in=MODULE_CODES)}
     state = dict.fromkeys(MODULE_CODES, False)
     for row in EntityFunctionMap.objects.filter(entity_id=entity_id, entity_function_id__in=list(catalogue)):
-        state[catalogue[str(row.entity_function_id)]] = bool(row.is_enabled)
+        state[catalogue[str(row.entity_function_id)]] = bool((row.settings_json or {}).get(CHOSEN, row.is_enabled))
     return state
 
 
 def apply_module_selections(entity_id: str, selected: set[str], user_id: str) -> tuple[dict, int]:
-    """Each selected module on, every other one off (Flask's ``apply_module_selections``)."""
+    """Each selected module chosen, every other one not (``settings_json.chosen``), and none switched on:
+    a module turns on only when All Set starts its trial (the user, 2026-12-25; Flask switched them on
+    here). A module switched on the old way is switched off again. Only while the company is still
+    onboarding - past it, modules change under minty-web's Module & Subscription (409)."""
     unknown = sorted(selected - set(MODULE_CODES))
     if unknown:
         return {"error": f"Unknown module code(s): {unknown}. Expected one of {list(MODULE_CODES)}."}, 400
+    if not Entity.objects.filter(id=entity_id, status="onboarding").exists():
+        return {"error": FINISHED_SETUP}, 409
     catalogue = {fn.function_code: fn for fn in EntityFunction.objects.filter(function_code__in=MODULE_CODES)}
     missing = [code for code in MODULE_CODES if code not in catalogue]
     if missing:
         return {"error": f"Module catalog missing rows for: {missing}. Run the seed migration."}, 500
     now = datetime.now(UTC)
     for code in MODULE_CODES:
-        enabled = code in selected
+        chosen = code in selected
         rows = EntityFunctionMap.objects.filter(entity_id=entity_id, entity_function_id=catalogue[code].id)
         row = rows.first()
         if row is None:
             EntityFunctionMap.objects.create(entity_id=entity_id, entity_function_id=catalogue[code].id,
-                                             is_enabled=enabled, enabled_at=now if enabled else None,
-                                             disabled_at=None if enabled else now, created_by=user_id)
-        elif bool(row.is_enabled) != enabled:
-            rows.update(is_enabled=enabled, **({"enabled_at": now} if enabled else {"disabled_at": now}))
+                                             is_enabled=False, disabled_at=now, settings_json={CHOSEN: chosen},
+                                             created_by=user_id)
+            continue
+        changes = {"settings_json": {**(row.settings_json or {}), CHOSEN: chosen}}
+        if row.is_enabled:
+            changes.update(is_enabled=False, disabled_at=now)
+        rows.update(**changes)
     return {"modules": _module_state(entity_id)}, 200
 
 
