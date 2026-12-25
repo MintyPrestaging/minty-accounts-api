@@ -3,7 +3,8 @@
 
 1. ``POST /auth/email/request-code`` ``{email, mode?, invite?}``: a 6-digit code, valid 3
    minutes, with a 60 s resend cooldown; a new code replaces the earlier one at once. Failed tries
-   carry across resends; at 5 the address is locked for 15 minutes. In login mode an unknown
+   carry across resends; at 5 the address is locked for 3 minutes, and asking for a new code
+   clears the lock at once (its tries start at 0; the user, 2026-12-25). In login mode an unknown
    address is refused (404, ``action: "signup"``: the page asks and Continue opens the sign-up)
    before a code goes out. A code whose email fails to send is rolled back so the person can
    retry at once, and refused 503 with ``action: "use_xero"`` (hotfix, 2026-12-24): the sign-in
@@ -59,7 +60,7 @@ logger = logging.getLogger("minty-accounts-api")
 OTP_EXPIRY_SECONDS = 180
 MAX_OTP_ATTEMPTS = 5
 RESEND_COOLDOWN_SECONDS = 60
-LOCKOUT_MINUTES = 15
+LOCKOUT_MINUTES = 3
 HANDOFF_SALT = "auth-email-handoff"
 HANDOFF_MAX_AGE = 5 * 60
 SOURCE_SIGNUP_OTP = "signup_otp"
@@ -140,8 +141,7 @@ def request_email_otp(email: str) -> tuple[bool, str | None]:
     if not is_ascii_email(email):
         return False, EMAIL_ASCII_MESSAGE
     latest = _latest(email)
-    if locked := _lock_remaining(latest):
-        return False, _locked_sentence(locked)
+    # No lock check here: a new code clears the lock (the user, 2026-12-25); the cooldown still holds.
     if latest and (datetime.now(UTC) - latest.created_at).total_seconds() < RESEND_COOLDOWN_SECONDS:
         return False, "Please wait a moment before requesting another code."
     prior = latest.attempts if latest else 0

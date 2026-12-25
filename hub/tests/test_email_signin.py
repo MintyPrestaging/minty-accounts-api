@@ -225,7 +225,8 @@ def test_the_answers_are_open_cors_for_the_sign_in_page(db):
 # ---- checking it --------------------------------------------------------------------------------
 
 
-def test_wrong_codes_lock_the_address_for_15_minutes_across_resends(db):
+def test_wrong_codes_lock_the_address_for_3_minutes(db):
+    """The user, 2026-12-25: the lock lasts 3 minutes (it was 15)."""
     make_user()
     client = Client()
     ask(client, "owner@test.com")
@@ -233,9 +234,24 @@ def test_wrong_codes_lock_the_address_for_15_minutes_across_resends(db):
         assert verify(client, "owner@test.com", "000000").json()["message"] == "Invalid code."
     locked = verify(client, "owner@test.com", "000000")
     assert locked.status_code == 429 and "Too many attempts" in locked.json()["message"]
-    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(minutes=2))  # past the cooldown, still locked
-    refused = ask(client, "owner@test.com")
-    assert refused.status_code == 400 and "Too many attempts" in refused.json()["message"]
+    assert "about 3 minute(s)" in locked.json()["message"]
+    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(minutes=2, seconds=50))
+    assert verify(client, "owner@test.com", "000000").status_code == 429  # still inside the 3 minutes
+    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(minutes=3, seconds=1))
+    assert verify(client, "owner@test.com", "000000").json()["message"] == "Invalid code."
+
+
+def test_a_new_code_clears_the_lock_at_once(db):
+    """The user, 2026-12-25: asking for a new code while locked sends one, with its tries back at 0."""
+    make_user()
+    client = Client()
+    ask(client, "owner@test.com")
+    for _ in range(email_signin.MAX_OTP_ATTEMPTS):
+        verify(client, "owner@test.com", "000000")
+    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(seconds=61))  # past the resend cooldown only
+    assert ask(client, "owner@test.com").status_code == 200
+    assert EmailOtp.objects.get(email="owner@test.com").attempts == 0
+    assert verify(client, "owner@test.com", last_code()).status_code == 200
 
 
 def test_failures_carry_across_a_resend(db):

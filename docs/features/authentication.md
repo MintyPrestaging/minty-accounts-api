@@ -64,8 +64,9 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    people missed it), resend cooldown 60 s; a resend deletes the earlier code at once, so only the
    newest one signs in (an older one answers "Invalid code." and counts as a try), and the sign-in
    page's 3-minute countdown starts again. Failed tries carry across
-   resends (`email_otp.attempts`); at 5 the address is locked for **15 minutes** (429), anchored
-   to the row's `created_at`. A code whose email fails to send is rolled back and the request
+   resends (`email_otp.attempts`); at 5 the address is locked for **3 minutes** (429; it was 15), anchored
+   to the row's `created_at`, and asking for a new code clears the lock at once - the new code's tries start
+   at 0, the 60 s cooldown still holds (the user, 2026-12-25). A code whose email fails to send is rolled back and the request
    answers **503 with `action: "use_xero"`** (hotfix, 2026-12-24; it was a plain 400), so the person
    can retry at once - and minty-web's `/login` turns that answer into a popup, "Log in with OTP is
    unavailable", whose Log in with Xero is the Xero sign-in (sign-up and invitations still show the
@@ -392,7 +393,7 @@ renew (unchanged).
 - **Every API asks it** through `minty_shared.tokens.session_alive(sid, ACCOUNTS_API_URL,
   SECRET_KEY)` (minty-shared v0.8), after the token is verified: minty-petty-cash-api,
   minty-payment-request-api (both auth classes), minty-onboarding-api and minty-subscription-api
-  (every door). At most once a minute per `sid` per process (`SessionGate`); the ask is the
+  (every door). At most once a minute per `sid` per process (`SessionGate`) (minty-shared-py v0.45, the user 2026-12-25: a remembered "alive" is also checked against the sign-in's `django_session` row on every call - `minty_shared.django.sessions.still_open` - so a sign-out ends the token at once, not up to a minute later); the ask is the
   activity, so ANY API call keeps the sign-in alive. 410 = the token is refused (401), and each
   app's 401 path hands the person over again: minty-web and Petty Cash re-hand-off, Payment
   Request reloads the same company address through its middleware (accounts-api's company
