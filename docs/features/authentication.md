@@ -366,8 +366,9 @@ the step or form open at that moment is lost.
 save refused (production, 2026-12-23 22:52 HKT). Now, in the token's last 6 minutes, the app swaps
 it at `POST /api/handoff/renew` (below). That keeps S1/S2: a renewal is granted only while the
 sign-in's row is open and is never activity, so 60 idle minutes or a sign-out still end the app's
-sign-in. Payment Request web does the same (the user, 2026-12-24); the hub and onboarding do not
-renew (unchanged).
+sign-in. Payment Request web does the same (the user, 2026-12-24). The route also renews the hub's
+and onboarding's tokens since 2026-12-25 (the user: they reloaded on a lapsed token too); their webs
+call it once `@minty/shared`'s renew module is pinned there.
 
 - **The idle limit is the row's.** `SESSION_COOKIE_AGE = 3600`: `django_session.expire_date` is
   pushed 60 minutes on by every save - the front door's presence refresh, at most once a minute
@@ -607,6 +608,14 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   `go_to_payment_requests`' (the company not archived, the person an approved member or a superuser,
   Payment Request on) and the token is the one `payment_request_landing_url` mints
   (minty-payment-request-web `lib/renew.ts`, the same 6 minutes and 30 s).
+  **The hub and onboarding (2026-12-25):** from minty-web's origin (`MINTY_WEB_URL`) the token is the
+  one `minty_web_landing_url` mints - with a company, that company read again under `_member_org`'s
+  rule (not archived, an approved member or a superuser; else 403); without one (the entity list's
+  token, `entity_id` ""), the token with none - the only module token renewed without a company.
+  From onboarding's origin (`ONBOARDING_WEB_URL`) only onboarding's own token (`scope: "onboarding"`,
+  with a `sid`) is renewed, as `onboarding_token(user_id, sid)`; an onboarding token renews nowhere
+  else and a module token not there (401). The same open-sign-in read, `session_expired` and
+  another-person rules apply to both (`_open_sign_in`).
 - **The hub's door** (`hub/transport.py`): minty-web, the payments app and Petty Cash read the
   hub routes (`/api/me/entities`, `/api/me/profile`, `/api/me/terms*`, `/api/me/contact`,
   `/api/me/company/*`) with that token - bearer only (`minty_shared.tokens.decode_bearer`, 60 s

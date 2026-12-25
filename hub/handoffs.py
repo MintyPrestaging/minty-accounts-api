@@ -210,18 +210,20 @@ def redeem_code(request: HttpRequest) -> HttpResponse:
     return _redeem_cors(request, flask_json({"token": data["token"]}))
 
 
-# ---- renewing Petty Cash web's token (2026-12-24) -----------------------------------------------
+# ---- renewing an app's token (2026-12-24; the hub and onboarding 2026-12-25) --------------------
 
 RENEW_REFUSED = "Your sign-in to this app has run out. Taking you back to Minty."
 
 
 def _renew_app(request: HttpRequest) -> tuple[str, str]:
-    """The app asking, by its Origin: ``(origin, app)`` with app ``"pettycash"`` or ``"payment-request"``,
-    or ``("", "")`` from anywhere else."""
+    """The app asking, by its Origin: ``(origin, app)`` with app ``"pettycash"``, ``"payment-request"``,
+    ``"my"`` (the hub, minty-web) or ``"onboarding"``, or ``("", "")`` from anywhere else."""
     origin = (request.headers.get("Origin") or "").rstrip("/")
     if origin:
         for configured, app in ((settings.PETTY_CASH_WEB_URL, "pettycash"),
-                                (settings.PAYMENT_REQUEST_WEB_URL, "payment-request")):
+                                (settings.PAYMENT_REQUEST_WEB_URL, "payment-request"),
+                                (settings.MINTY_WEB_URL, "my"),
+                                (settings.ONBOARDING_WEB_URL, "onboarding")):
             if cors_origin(request, (configured,), (app,)) == origin:
                 return origin, app
     return "", ""
@@ -246,42 +248,89 @@ def _renew_refused(request: HttpRequest, status: int, why: str, **extra) -> Http
     return response
 
 
+def _open_sign_in(request: HttpRequest, claims: dict, sid: str) -> tuple[str | None, HttpResponse | None]:
+    """The person of the open sign-in behind the token, or the refusal: 401 ``session_expired`` once
+    it has ended, 401 when it is another person's. A read of the row, never a touch."""
+    user_id = session_store.open_user(sid)
+    if user_id is None:
+        tokens.mark_session_ended(request)
+        return None, _renew_refused(request, 401, "its sign-in has ended", **tokens.unauthorized_reason(request))
+    if user_id != str(claims.get("user_id")):
+        return None, _renew_refused(request, 401, "the sign-in is another person's")
+    return user_id, None
+
+
+def _renew_onboarding(request: HttpRequest, bearer: str) -> HttpResponse:
+    """Onboarding's own token (``scope: "onboarding"``, no company): the same token afresh while its
+    sign-in is open. Nothing else renews from onboarding, and it renews nowhere else."""
+    try:
+        claims = tokens.decode_bearer(bearer, settings.SECRET_KEY, options={"require": ["exp", "user_id", "sid"]})
+    except jwt.PyJWTError as exc:
+        return _renew_refused(request, 401, f"token refused ({type(exc).__name__})")
+    sid = str(claims.get("sid") or "")
+    if claims.get("scope") != "onboarding" or not sid:
+        return _renew_refused(request, 401, "not an onboarding token with a sign-in")
+    user_id, refused = _open_sign_in(request, claims, sid)
+    if refused is not None:
+        return refused
+    logctx.bind(user=user_id)
+    logger.info("token renewed for onboarding")
+    return _renew_cors(request, flask_json({"token": onboarding_token(user_id, sid)}))
+
+
+def _renew_hub(request: HttpRequest, user: User, entity_id: str, sid: str) -> HttpResponse:
+    """The hub's token as its entry mints it (``minty_web_landing_url``): with a company, that company
+    read again under ``_member_org``'s rule; without one (the entity list), the token with none."""
+    if not entity_id:
+        token = module_token(None, user.id, "", "", "", sid=sid)
+    else:
+        org = _entity(entity_id)
+        if org is None or not (is_superuser(user) or has_entity_access(user, str(org.id))):
+            return _renew_refused(request, 403, "the company is not this person's to open")
+        token = module_token(None, user.id, org.id, org.xero_org_id, _role(user, org.id),
+                             module_enabled(org.id, MODULE_BILL), module_enabled(org.id, MODULE_PETTY_CASH), sid=sid)
+    logger.info("token renewed for the hub")
+    return _renew_cors(request, flask_json({"token": token}))
+
+
 def renew_token(request: HttpRequest) -> HttpResponse:
-    """``POST /api/handoff/renew`` with Petty Cash web's or Payment Request web's module token as the
-    bearer: a fresh one,
+    """``POST /api/handoff/renew`` with the app's token as the bearer - a module token from Petty Cash
+    web, Payment Request web or the hub (minty-web), onboarding's own from onboarding - a fresh one,
     ``{"token"}``, a little before the old one runs out - so a save never goes out on a lapsed token
     (production, 2026-12-23). Only while the Minty sign-in behind it is open, and the renewal is
     not activity (a read of the row, never a touch): 60 idle minutes or a sign-out still end the
     app's sign-in (Phase 9's S1/S2). The company, role and modules are read again, never copied.
     401 for a token that is not a live module token with a sid; 401 ``reason: session_expired`` when
     the sign-in has ended; 403 from anywhere but those two apps, or for a company the person may no
-    longer open in the app asking (the Origin says which; each app's own entry rules, re-checked)."""
+    longer open in the app asking (the Origin says which; each app's own entry rules, re-checked).
+    The hub's token may have no company (the entity list); every other module token needs one."""
     if request.method == "OPTIONS":
         return _renew_cors(request, HttpResponse(status=204))
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST", "OPTIONS"])
     _origin, app = _renew_app(request)
     if not app:
-        return _renew_refused(request, 403, "not from Petty Cash web or Payment Request web")
+        return _renew_refused(request, 403, "not from a Minty app")
     header = request.headers.get("Authorization", "")
     if not header.startswith("Bearer "):
         return _renew_refused(request, 401, "no bearer")
+    if app == "onboarding":
+        return _renew_onboarding(request, header[7:].strip())
     try:
         claims = tokens.decode_bearer(header[7:].strip(), settings.SECRET_KEY,
                                       options={"require": ["exp", "user_id", "entity_id", "sid"]})
     except jwt.PyJWTError as exc:
         return _renew_refused(request, 401, f"token refused ({type(exc).__name__})")
     sid, entity_id = str(claims.get("sid") or ""), str(claims.get("entity_id") or "")
-    if claims.get("module") != MODULE_TOKEN_CLAIM or not sid or not entity_id:
+    if claims.get("module") != MODULE_TOKEN_CLAIM or not sid or (not entity_id and app != "my"):
         return _renew_refused(request, 401, "not a module token with a sign-in and a company")
-    user_id = session_store.open_user(sid)
-    if user_id is None:
-        tokens.mark_session_ended(request)
-        return _renew_refused(request, 401, "its sign-in has ended", **tokens.unauthorized_reason(request))
-    if user_id != str(claims.get("user_id")):
-        return _renew_refused(request, 401, "the sign-in is another person's")
-    logctx.bind(user=user_id, entity=entity_id)
+    user_id, refused = _open_sign_in(request, claims, sid)
+    if refused is not None:
+        return refused
+    logctx.bind(user=user_id, entity=entity_id or None)
     user = User.objects.get(id=user_id)
+    if app == "my":
+        return _renew_hub(request, user, entity_id, sid)
     if app == "payment-request":  # go_to_payment_requests' rules, and an approved membership (as its API asks)
         org = _entity(entity_id)
         if org is None or not has_entity_access(user, str(org.id)):
