@@ -74,6 +74,7 @@ from minty_db.models import (
     EntityBillAccountXero,
     EntityPettycashSettings,
     XeroAccount,
+    XeroContact,
     XeroContactSync,
 )
 
@@ -941,8 +942,9 @@ def finish(entity_id, user_id) -> dict:
         if reason in ("new_org", "chart_replaced"):
             _let_go_of_old_links(entity_id, entity.xero_org_id, in_scope, batch, user_id)
             let_go = _let_go_of_old_contacts(entity_id, entity.xero_org_id, batch, user_id)
+            restored = _restore_links(entity_id, entity.xero_org_id, batch, user_id)
         else:
-            let_go = 0
+            let_go = restored = 0
         AccountMatchDraft.objects.filter(entity_id=entity_id).delete()
         ContactMatchDraft.objects.filter(entity_id=entity_id).delete()  # the removed contacts step's, if any
         # everything changed while Xero was off has now been asked about (the user, 2026-11-27)
@@ -954,9 +956,9 @@ def finish(entity_id, user_id) -> dict:
             # the day Finish ran (no longer a publish cut-off - owner, 2026-11-18)
             done["xero_publish_from"] = datetime.now(HK).date()
         Entity.objects.filter(id=entity_id).update(**done)
-    logger.info("xero matching: company %s finished: %s linked, %s contact(s) let go of the old organisation "
-                "(batch %s)", entity_id, len(changing), let_go, batch)
-    return {"linked": len(changing), "contacts_let_go": let_go}
+    logger.info("xero matching: company %s finished: %s linked, %s contact(s) let go of the old organisation, "
+                "%s linked again to this one (batch %s)", entity_id, len(changing), let_go, restored, batch)
+    return {"linked": len(changing), "contacts_let_go": let_go, "contacts_restored": restored}
 
 
 def _let_go_of_old_links(entity_id, org, in_scope, batch, user_id) -> None:
@@ -1003,6 +1005,31 @@ def _let_go_of_old_contacts(entity_id, org, batch, user_id) -> int:
                          after_name=c.name, xero_org_id=c.xero_org_id, xero_guid=c.xero_contact_id,
                          changed_by=user_id) for c in rows])
     return len(rows)
+
+
+def _restore_links(entity_id, org, batch, user_id) -> int:
+    """A new organisation's Finish, after ``_let_go_of_old_contacts``: each contact linked to a Xero
+    contact of ``org`` before (an organisation the company is back on - the owner, 2026-12-24: a
+    contact keeps its link per organisation) is linked to it again, logged ``linked``, when Xero still
+    has it active and no other contact holds it. The sync links the rest by name (``apply_contacts``)."""
+    copies = {c.xero_guid: c for c in XeroContact.objects.filter(entity_id=entity_id, xero_org_id=str(org),
+                                                                 status="ACTIVE")}
+    held = set(XeroContactSync.objects.filter(entity_id=entity_id, xero_contact_id__isnull=False)
+               .exclude(xero_contact_id="").values_list("xero_contact_id", flat=True))
+    restored = 0
+    for guid, contact in sync.remembered_links(entity_id, org).items():
+        copy = copies.get(guid)
+        if copy is None or guid in held:
+            continue
+        XeroContactSync.objects.filter(id=contact.id).update(xero_contact_id=guid, xero_org_id=str(org),
+                                                             xero_contact_link_id=copy.id)
+        name = sync.take_xero_name(entity_id, contact.id, contact.name, copy.name)
+        ContactChangeLog.objects.create(entity_id=entity_id, contact_id=contact.id, batch_id=batch, kind="linked",
+                                        before_name=contact.name, after_name=name, xero_org_id=str(org),
+                                        xero_guid=guid, changed_by=user_id)
+        held.add(guid)
+        restored += 1
+    return restored
 
 
 def complete(entity_id) -> None:

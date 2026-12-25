@@ -23,6 +23,7 @@ from minty_db.models import (
     EntityAccountXero,
     EntityBillAccountXero,
     UserToken,
+    XeroContactOrgLink,
     XeroContactSync,
 )
 
@@ -634,6 +635,52 @@ def test_a_xero_contact_of_a_minty_contacts_name_links_to_it_never_a_second_row(
     own.refresh_from_db()
     assert (own.xero_contact_id, own.xero_org_id) == ("c-kee", TENANT)
     assert own.name == "KEE WAH", "Xero's name at the link (the user, 2026-11-27)"
+
+
+def test_a_xero_contact_an_organisation_change_let_go_of_is_linked_by_name_never_a_copy(company, xero):
+    """Lazy Sunday (2026-12-24): a new organisation's Finish clears every contact's old Xero id, and the
+    sync linked by name only the ones Minty made - each Xero-made supplier got a second row, every
+    organisation change one more (1,290 rows for 269 names). Whoever made it, it is linked."""
+    row = XeroContactSync.objects.create(entity_id=company.id, name="Tung Ngar Air-Condition", source="xero")
+    xero.contact_pages = [[{"ContactID": "c-tn", "Name": "Tung Ngar Air-Condition"}]]
+
+    _run(company)
+
+    assert XeroContactSync.objects.filter(entity_id=company.id).count() == 1
+    row.refresh_from_db()
+    assert (row.xero_contact_id, row.xero_org_id) == ("c-tn", TENANT)
+
+
+def test_back_on_an_organisation_each_contact_gets_its_link_there_again(company, xero):
+    """The owner (2026-12-24): a contact keeps its link per organisation (``xero_contact_org_link``);
+    back on one it was linked in, it is that Xero contact again - renamed in Xero meanwhile too."""
+    row = XeroContactSync.objects.create(entity_id=company.id, name="ABC Supplies", source="xero",
+                                         xero_contact_id="c-abc", xero_org_id=TENANT)
+    XeroContactSync.objects.filter(id=row.id).update(xero_contact_id=None, xero_org_id=None)  # an org change
+    assert XeroContactOrgLink.objects.filter(contact_id=row.id, xero_org_id=TENANT, xero_contact_id="c-abc").exists()
+    xero.contact_pages = [[{"ContactID": "c-abc", "Name": "ABC Supplies Limited"}]]
+
+    result = _run(company)
+
+    assert XeroContactSync.objects.filter(entity_id=company.id).count() == 1
+    row.refresh_from_db()
+    assert (row.xero_contact_id, row.xero_org_id, row.name) == ("c-abc", TENANT, "ABC Supplies Limited")
+    assert result["contacts"]["linked"] == 1
+
+
+def test_a_merged_away_contacts_old_link_is_never_restored(company, xero):
+    survivor = XeroContactSync.objects.create(entity_id=company.id, name="Shop", xero_contact_id="c-shop",
+                                              xero_org_id=TENANT)
+    gone = XeroContactSync.objects.create(entity_id=company.id, name="Shop Old", source="xero",
+                                          xero_contact_id="c-old", xero_org_id=TENANT)
+    XeroContactSync.objects.filter(id=gone.id).update(xero_contact_id=None, xero_org_id=None)
+    XeroContactSync.objects.filter(id=gone.id).update(record_status="archived", merged_into_id=survivor.id)
+    xero.contact_pages = [[{"ContactID": "c-shop", "Name": "Shop"}, {"ContactID": "c-old", "Name": "Shop Old"}]]
+
+    _run(company)
+
+    gone.refresh_from_db()
+    assert gone.xero_contact_id is None, "the record of its merge stays as it is"
 
 
 def test_a_contact_linked_by_name_relabels_its_bills_at_once(company, xero):

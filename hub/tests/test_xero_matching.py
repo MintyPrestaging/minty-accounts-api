@@ -482,6 +482,46 @@ def test_a_new_organisations_finish_lets_go_of_every_contact_of_the_old_one(conn
     assert Entity.objects.get(id=entity.id).status == "connected"
 
 
+def test_back_on_an_earlier_organisation_finish_links_each_contact_there_again(connected, xero, monkeypatch):
+    """The owner (2026-12-24, Lazy Sunday's copies): a contact keeps its link per organisation. On the
+    new organisation the sync links each supplier by name - never a second row; back on the first,
+    Finish links each one to its Xero contact there again (logged ``linked``)."""
+    entity, admin = connected["entity"], connected["admin"]
+    abc = _old_org_contact(connected, "ABC Supplies", "c-abc", used=True)
+    made = XeroContactSync.objects.create(entity_id=entity.id, name="Walk-in Customer", source="xero",
+                                          xero_contact_id="c-walkin", xero_org_id=ORG)
+    first_accounts, first_contacts = list(xero.accounts), list(xero.contacts)
+    _contacts_to_new_org(xero)
+    _to_new_org(connected, xero, monkeypatch)
+    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
+    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
+    sync.apply_contacts(entity.id, xero.contacts, ORG2)  # the sync after Finish
+    rows = XeroContactSync.objects.filter(entity_id=entity.id)
+    assert sorted(rows.values_list("name", flat=True)) == ["ABC Supplies", "Ada Director", "Walk-in Customer"], (
+        "Ada Director is new in Xero; the other two are linked, never copied")
+    for contact, guid in ((abc, "d-abc"), (made, "d-walkin")):
+        contact.refresh_from_db()
+        assert (contact.xero_contact_id, contact.xero_org_id) == (guid, ORG2)
+
+    # back on the first organisation
+    xero.accounts, xero.contacts = first_accounts, first_contacts
+    monkeypatch.setattr(xero_matching, "resolve_entity_access_token", lambda entity_id: ("tok", ORG))
+    with transaction.atomic():
+        matching.begin(entity.id, "tok", ORG, reason="new_org")
+        Entity.objects.filter(id=entity.id).update(xero_org_id=ORG, status="disconnected")
+    assert _pick_in(connected, "petty", "x-pc", ORG).status_code == 200
+    resp = call("post", BASE + "/finish", admin, entity.id)
+    assert resp.status_code == 200, resp.content
+    for contact, guid in ((abc, "c-abc"), (made, "c-walkin")):
+        contact.refresh_from_db()
+        assert (contact.xero_contact_id, contact.xero_org_id) == (guid, ORG), contact.name
+        assert ContactChangeLog.objects.filter(contact_id=contact.id, kind="linked", xero_org_id=ORG,
+                                               xero_guid=guid).exists()
+    assert XeroContactSync.objects.filter(entity_id=entity.id).count() == 3
+    sync.apply_contacts(entity.id, xero.contacts, ORG)  # and the sync after it: Ada by name
+    assert XeroContactSync.objects.filter(entity_id=entity.id).count() == 3
+
+
 def test_a_contact_changed_offline_alone_opens_no_matching(connected, xero):
     """The user, 2026-12-11: a contact added or edited while Xero was off is no reason to match - the
     reconnect only connects (the connect clears the marks: test_xero_oauth)."""

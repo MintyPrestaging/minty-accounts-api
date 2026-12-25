@@ -65,6 +65,7 @@ from minty_db.models import (
     EntityBillAccountXero,
     XeroAccount,
     XeroContact,
+    XeroContactOrgLink,
     XeroContactSync,
 )
 from minty_shared import names
@@ -586,19 +587,38 @@ def take_xero_name(entity_id, contact_id, current: str, xero_name) -> str:
     return name
 
 
+def remembered_links(entity_id, org) -> dict:
+    """Each Xero contact of ``org`` that a contact of the company was linked to there and let go of (an
+    organisation change) -> that contact (``xero_contact_org_link``, minty-db v0.42; the owner,
+    2026-12-24: a contact keeps its link per organisation). Never a merged-away contact, nor one
+    linked to anything now."""
+    links = (XeroContactOrgLink.objects.filter(entity_id=entity_id, xero_org_id=str(org),
+                                               contact__merged_into__isnull=True)
+             .filter(models.Q(contact__xero_contact_id__isnull=True) | models.Q(contact__xero_contact_id=""))
+             .select_related("contact"))
+    return {link.xero_contact_id: link.contact for link in links}
+
+
 def apply_contacts(entity_id, contacts: list[dict], org) -> dict:
     """New contacts added, changed names updated; nothing removed."""
     counts = {"added": 0, "linked": 0, "renamed": 0, "restored": 0}
     with transaction.atomic():
         lock(entity_id)
         stored = {c.xero_contact_id: c for c in XeroContactSync.objects.filter(entity_id=entity_id)}
-        # No duplicates (owner, 2026-11-12): a new Xero contact is the company's own unlinked one of
-        # the same name (case, spaces and punctuation ignored - ``minty_shared.names``, the user
-        # 2026-11-23: "7 Eleven" is "7-Eleven"), rather than a second row beside it.
-        own = {names.name_key(c.name): c for c in XeroContactSync.objects.filter(
-            entity_id=entity_id, source__in=MINTY_MADE, merged_into__isnull=True, record_status="active")
-            .filter(models.Q(xero_contact_id__isnull=True) | models.Q(xero_contact_id=""))}
+        # One row per supplier, never a copy (Lazy Sunday, 2026-12-24: every organisation change added
+        # a second row for each supplier Xero made). A Xero contact no row holds is, in order: the
+        # contact that was linked to it in this organisation before (``remembered_links``); else the
+        # company's unlinked one of the same name, whoever made it (owner, 2026-11-12; case, spaces
+        # and punctuation ignored - ``minty_shared.names``, the user 2026-11-23: "7 Eleven" is
+        # "7-Eleven"); only else a new row.
+        remembered = remembered_links(entity_id, org) if org else {}
+        own: dict[str, list] = {}
+        for c in XeroContactSync.objects.filter(entity_id=entity_id, merged_into__isnull=True,
+                                                record_status="active").filter(
+                models.Q(xero_contact_id__isnull=True) | models.Q(xero_contact_id="")).order_by("created_at"):
+            own.setdefault(names.name_key(c.name), []).append(c)
         own.pop("", None)  # a name with no letters or digits matches nothing
+        taken: set = set()
         renamed = []
         for contact in contacts:
             contact_id = contact.get("ContactID")
@@ -606,9 +626,14 @@ def apply_contacts(entity_id, contacts: list[dict], org) -> dict:
                 continue
             name = _trunc(contact.get("Name", ""), 150) or ""
             row = stored.get(contact_id)
-            if row is None and (mine := own.pop(names.name_key(name) or None, None)) is not None:
+            if row is None:
+                mine = remembered.get(contact_id)
+                if mine is None or mine.id in taken:
+                    mine = next((c for c in own.get(names.name_key(name), ()) if c.id not in taken), None)
+            if row is None and mine is not None:
                 XeroContactSync.objects.filter(id=mine.id).update(xero_contact_id=contact_id, xero_org_id=str(org))
                 take_xero_name(entity_id, mine.id, mine.name, name)
+                taken.add(mine.id)
                 stored[contact_id] = True
                 counts["linked"] += 1
                 continue

@@ -645,6 +645,13 @@ pointing at nothing.
     (`_let_go_of_old_contacts`: `xero_contact_id`, `xero_org_id`, `xero_contact_link_id` cleared, one
     `contact_change_log` `unlinked` line each, archived ones included), so no contact keeps the old
     organisation's Xero id; the sync links it by name, or its next publish finds or makes it.
+  - **Back on an earlier organisation (the owner, 2026-12-24; Lazy Sunday's copies):** a contact keeps
+    its link per organisation (minty-db v0.42's `xero_contact_org_link`, written by its trigger
+    whenever a contact holds an organisation and a Xero id, and kept when it lets go). After letting go,
+    the same Finish links each contact to its Xero contact of the new organisation again
+    (`_restore_links`, logged `linked`) when Xero still has that contact active (its copy) and no other
+    contact holds it; `finish` answers `contacts_restored`. There is no contact mapping screen (the
+    user, 2026-12-24).
   - Finish clears every contact's `minty_changed_at` and deletes any `contact_match_draft` rows the
     removed step left (the table is unused now; `C:\Github\UNUSED_COLUMNS.md`).
   - Suppliers no longer keep a company disconnected: one the old rules (before 2026-11-19) left so is
@@ -736,8 +743,13 @@ Tests: `hub/tests/test_company_chart.py`.
 
 **No duplicates from the sync (owner, 2026-11-12; `xero/services/sync.py`).** A Xero account Minty
 doesn't hold yet takes the place of the company's own unlinked account of the same code and type
-(`linked` in the counts); a Xero contact, of the company's own unlinked contact of the same name
-(case, spaces and punctuation ignored - `minty_shared.names`, 2026-11-23; a name with no letters or digits matches nothing) - never a second row beside it. **The sync only reads** (owner's
+(`linked` in the counts); a Xero contact no row holds is, in order, the contact linked to it in this
+organisation before (`sync.remembered_links`, `xero_contact_org_link`), else the company's unlinked
+contact of the same name, whoever made it (case, spaces and punctuation ignored - `minty_shared.names`,
+2026-11-23; a name with no letters or digits matches nothing), each contact taken once - never a second
+row beside it. Until 2026-12-24 only contacts Minty made (`source` `template`/`user`) were linked by
+name, so every organisation change gave each Xero-made supplier a copy (Lazy Sunday: 1,290 rows for 269
+names). **The sync only reads** (owner's
 decisions doc C2, 2026-11-19): nothing goes to Xero from any sync, the connect's included - a contact
 made in Minty reaches Xero when it is added while connected (C5) or at its first publish (C1).
 Tests: `xero/tests/test_sync.py`.
